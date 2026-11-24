@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         🪽 Wish RP Manager Core
 // @namespace    local.rp.context.manager
-// @version      2.0.19.2
+// @version      2.0.19.3
 // @downloadURL  https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Core-ChatGPT.user.js
 // @updateURL    https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Core-ChatGPT.user.js
-// @description  ChatGPT 구독 로그인 · Gemini 4 Neon · 기존 2차 재구축 · 원문 자유 압축(40% 이상 축소 목표)·원본 JSON 백업/복원 지원
+// @description  ChatGPT 구독 로그인 · Android Termux 공통 연결 · Gemini 4 Neon · 기존 2차 재구축 · 원문 자유 압축(40% 이상 축소 목표)·원본 JSON 백업/복원 지원
 // @author       User
 // @license      All Rights Reserved
 // @match        https://crack.wrtn.ai/*
@@ -60,7 +60,7 @@
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '2.0.19.2';
+  const SCRIPT_VERSION = '2.0.19.3';
   const EDITION = 'core';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   // Managers without synchronous GM storage (iOS Userscripts, Greasemonkey 4) cannot keep settings; say so instead of a raw ReferenceError.
@@ -1467,7 +1467,7 @@
     if (raw === 'vertex' || raw === 'vertex-ai' || raw === 'vertex-sa') return 'vertex';
     if (raw === 'deepseek' || raw === 'deepseek-api') return 'deepseek';
     if (raw === 'anthropic' || raw === 'claude') return 'anthropic';
-    if (raw === 'openai' || raw === 'chatgpt') return raw;
+    if (raw === 'openai' || raw === 'chatgpt' || raw === 'chatgpt-termux') return raw;
     if (raw === 'manual' || raw === 'external' || raw === 'copy-paste') return 'manual';
     return AI_DEFAULTS.provider;
   }
@@ -1568,6 +1568,8 @@
       deepSeekThinking: src.deepSeekThinking !== false,
       anthropicApiKey: normalizeAiKey(src.anthropicApiKey),
       anthropicModel,
+      termuxModel: /^[A-Za-z0-9_.-]{1,100}$/.test(src.termuxModel || '') ? String(src.termuxModel) : '',
+      termuxConnectionId: /^[a-f0-9]{64}$/.test(src.termuxConnectionId || '') ? String(src.termuxConnectionId) : '',
       chatGptModel: /^[A-Za-z0-9_.:-]{1,160}$/.test(src.chatGptModel || '') ? String(src.chatGptModel) : '',
       chatGptAccount: /^[a-f0-9-]{36}$/.test(src.chatGptAccount || '') ? String(src.chatGptAccount) : '',
       openAiApiKey: normalizeAiKey(src.openAiApiKey),
@@ -1612,7 +1614,7 @@
   }
 
   function getAiProviderLabel(provider) {
-    return ({'ai-studio':'Google AI Studio','firebase':'Firebase AI Logic','vertex':'Vertex AI (JSON 키)','deepseek':'DeepSeek API','anthropic':'Claude API (Anthropic)','openai':'OpenAI API','chatgpt':'ChatGPT 구독','manual':'외부 AI 복붙'})[normalizeAiProvider(provider)] || 'AI';
+    return ({'ai-studio':'Google AI Studio','firebase':'Firebase AI Logic','vertex':'Vertex AI (JSON 키)','deepseek':'DeepSeek API','anthropic':'Claude API (Anthropic)','openai':'OpenAI API','chatgpt':'ChatGPT 구독','chatgpt-termux':'ChatGPT 구독 (Termux)','manual':'외부 AI 복붙'})[normalizeAiProvider(provider)] || 'AI';
   }
 
   function getAiSelectedModel(settings) {
@@ -1621,6 +1623,7 @@
     if (cfg.provider === 'anthropic') return cfg.anthropicModel;
     if (cfg.provider === 'openai') return cfg.openAiModel;
     if (cfg.provider === 'chatgpt') return cfg.chatGptModel;
+    if (cfg.provider === 'chatgpt-termux') return cfg.termuxModel;
     if (cfg.provider === 'deepseek') {
       if (!isDirectDeepSeekBaseUrl(cfg.deepSeekBaseUrl) && cfg.deepSeekCustomModel) return cfg.deepSeekCustomModel;
       return cfg.deepSeekModel;
@@ -1635,6 +1638,7 @@
     if (cfg.provider === 'anthropic') return !!cfg.anthropicApiKey;
     if (cfg.provider === 'openai') return !!cfg.openAiApiKey;
     if (cfg.provider === 'chatgpt') return !!(cfg.chatGptAccount && cfg.chatGptModel && chatGptPairingCode());
+    if (cfg.provider === 'chatgpt-termux') return !!(cfg.termuxModel && cfg.termuxConnectionId === WishTermux.connection()?.id);
     if (cfg.provider === 'firebase') return !!cfg.firebaseConfig;
     if (cfg.provider === 'vertex') return !!cfg.vertexServiceAccount;
     return !!cfg.apiKey;
@@ -1686,12 +1690,12 @@ const WLOG=(()=>{
     if(r.level==='주의'||!(r.service==='AI'||r.provider&&r.provider!=='manual'))return null;
     const u3=/^(?:기억·인물 통합 정리|현재상태·사건·자료·서사 고리 정리|인지·호칭·말투 정리|통합 결과 형식 보정|절약 변경분 검사 실패)/.test(r.operation);
     const fill=(t,v)=>v?t.replace('N',()=>String(v)):t.replace(/\(\S* ?N\S*\)/,''),fb=r.provider==='firebase',sec=r.timeoutMs?Math.ceil(r.timeoutMs/1000):0;
-    if (r.provider === 'chatgpt' && (http === 429 || c === 'AI_TIMEOUT' || c === 'AI_NETWORK' || http === 401 || http === 403 || http === 409)) {
+    if (['chatgpt','chatgpt-termux'].includes(r.provider) && (http === 429 || c === 'AI_TIMEOUT' || c === 'AI_NETWORK' || http === 401 || http === 403 || http === 409)) {
       return { cause:m, toast:m };
     }
     const key='설정의 해당 서비스 인증 정보와 API 키를 확인하고 연결 테스트를 해 주세요.',wait='잠시 기다린 뒤 다시 시도해 주세요.';
     if(c==='AI_MAX_TOKENS')return {category:'출력 한도 초과',cause:u3?'AI 답이 출력 한도에 닿아 중간에 잘렸습니다. 현재상태가 크거나 밀린 대화가 많을수록 답이 길어집니다.':'AI 답이 출력 한도에 닿아 중간에 잘렸습니다.',...(u3?{next:'[다시 시도]는 같은 크기로 보내 같은 실패와 요금이 날 수 있습니다. 설정 → API 사용량 절약에서 [현재상태 변경분 갱신]을 켜고 저장하거나(적용 전 백업은 이때 자동으로 만들어집니다), 보조 AI 연결의 기억 추출·재구축 추론 강도를 낮음으로 바꾼 뒤 [다시 시도]를 눌러 주세요.'}:{}),toast:'AI 답이 출력 한도에서 잘림 · 절약 모드를 켜 주세요'};
-    if(c==='AI_INCOMPLETE')return {category:'AI 응답 미완료',cause:fill((r.provider==='chatgpt'?'ChatGPT':r.provider==='openai'?'OpenAI':'Gemini')+' 서버가 이 요청의 처리를 끝내지 못했습니다(상태 N).',r.finishReason),next:u3?ASK_API:wait,toast:'AI 서버가 처리를 끝내지 못함 · 잠시 뒤 다시 시도'};
+    if(c==='AI_INCOMPLETE')return {category:'AI 응답 미완료',cause:fill((['chatgpt','chatgpt-termux'].includes(r.provider)?'ChatGPT':r.provider==='openai'?'OpenAI':'Gemini')+' 서버가 이 요청의 처리를 끝내지 못했습니다(상태 N).',r.finishReason),next:u3?ASK_API:wait,toast:'AI 서버가 처리를 끝내지 못함 · 잠시 뒤 다시 시도'};
     if(c==='AI_SAFETY')return {category:'안전 필터',cause:fill('AI 서비스의 안전 필터가 이 구간의 답을 막았습니다(사유 N). 설정이나 기억이 잘못된 것은 아닙니다.',r.finishReason),next:u3?'[다시 시도]를 한 번 눌러 주세요. 계속 막히면 AI 연결에서 다른 모델을 골라 주세요.':'계속 막히면 AI 연결에서 다른 모델을 골라 주세요.',toast:'AI 안전 필터가 답을 막음 · 다른 모델을 골라 주세요'};
     if(c==='AI_EMPTY')return {category:'빈 응답',cause:'AI가 결과 본문 없이 답을 끝냈습니다.',...(u3?{next:ASK_API}:{}),toast:'AI가 빈 답을 보냄 · 한 번 더 시도해 주세요'};
     if(http===400&&/not scoped to a workspace/i.test(m))return {category:'요청 거부',cause:'이 Claude API 키는 워크스페이스에 묶여 있지 않아 요청이 거절됐습니다(HTTP 400).',next:'Anthropic 콘솔 → Workspaces에서 워크스페이스를 고르거나 만든 뒤, 그 안에서 새 API 키를 만들어 넣어 주세요.',toast:'Claude 키 확인 필요: 워크스페이스 안에서 만든 키를 넣어 주세요.'};
@@ -2408,6 +2412,7 @@ const WLOG=(()=>{
       end(c){if(ctl===c){ctl=null;handles.clear();}},
       track(h){if(ctl&&h&&typeof h.abort==='function')handles.add(h);return h;},
       untrack(h){handles.delete(h);},
+      guard(){const c=ctl;return ()=>{if(c?.aborted)throw err();};},
       abort(msg){const c=ctl;if(!c||c.aborted)return;c.aborted=true;for(const h of handles){try{h.abort();}catch{}}handles.clear();const e=err(msg);for(const f of c.rejects)f(e);c.rejects.clear();},
       race(p){const c=ctl;if(!c)return p;if(c.aborted)return Promise.reject(err());return new Promise((res,rej)=>{c.rejects.add(rej);Promise.resolve(p).then(v=>{c.rejects.delete(rej);res(v);},e=>{c.rejects.delete(rej);rej(e);});});}
     };})();
@@ -3604,13 +3609,18 @@ const WLOG=(()=>{
     }
   }
 
-  async function callChatGpt(cfg, systemPrompt, userPrompt, options) {
+  function chatGptInstructions(systemPrompt, options) {
     const wantsJson = options.responseJsonSchema || /json/i.test(String(options.responseMimeType || ''));
     let instructions = String(systemPrompt || '');
     if (wantsJson) {
       instructions += '\n\nJSON만 출력한다. 코드 블록, 설명문, JSON 외 텍스트는 출력하지 않는다.';
       if (options.responseJsonSchema) instructions += '\n[응답 스키마]\n' + JSON.stringify(options.responseJsonSchema);
     }
+    return instructions;
+  }
+
+  async function callChatGpt(cfg, systemPrompt, userPrompt, options) {
+    const instructions = chatGptInstructions(systemPrompt, options);
     const data = await WishUsage.track(cfg, options, async () => {
       const result = await chatGptBridgeRequest('/api/responses', {
         body:{ account:cfg.chatGptAccount, model:cfg.chatGptModel, prompt:String(userPrompt || ''), instructions },
@@ -3656,6 +3666,433 @@ const WLOG=(()=>{
       d.chatGptBusy = false;
       WUI.paint();
     }
+  }
+
+  // Termux reference kit 0.1.0. Its MIT license is included in the ZIP.
+  const WISH_TERMUX_KIT = [
+    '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',
+    'IqOd4ojsLGHhkDUl+YitK5E6jL9JDrsTB+58eNK0B+5d4sspdfCySiF6wJfMVAXczzxHOLycFjr/b5BE8OYkiMD24gPXgUCA+8Qw',
+    '8FKciMxoOMjIi7m3F3PFy7FdRLBNLPTOQ8jJjjSNyYgANg4hCKmvgkcDG+b+ilsHUGgAhxIANDOMSSIe0eXIPFEsrwJOJ3eofZbZ',
+    '49zyE+ESJHYpETbwdZJT+eW40OkM28gRUEGH/reB49WhYyiwswiCn0eEjq6qqPh0x3ScdYVEh5G33F2xlBoYI4Z6fPPsxKF+dCDh',
+    'eJCEfHKRNhRsFvIQa+iaEFmiWJJN5o4Z+QKEBuRL8jih1BUPYcSjCHLzRRcEI7wKKfZceTZbygICJXz320e9v0BB9e3j3pe7L7+I',
+    'G7x2YutjRYX4R0jG+Ya+agf2su3Y9PTKAaCVo/OChh44rVrirEDVG2YTz1PauCdDB5BfBsBzxQZ3NNfJXUCnQ/u66sBZu+PV8KUp',
+    '04OIOTOiUasiJvzCo1O6CERx8cTUR6seDfZlyIubnu2GA1EVV0cjj0lxx/FHpIu5381fyZWBGE5d2cU6iRok0H5498TVWnQXN/Kq',
+    'mpyU/o8AjoWZBPSLkYje3GALItc3x6Bgco2oVQC4k1+7c2X5urfC5Y5l/vnWwdPHkiB6yNqk/p2Hh3cfCZKO0jhaILDcrr/9XfIs',
+    'Z6hAiP2sO5zBHvPDm+ETD/F3NH7jmJjaBn1Z9Bc1yZ/RiHNGZuPCROKX3VP/AVBLAwQUAAAACACiJHhdsJznbfcQAABxKgAAKAAA',
+    'AGdwdC1zdWJzY3JpcHRpb24tYnJpZGdlLWtpdC9zcmMvam9icy5tanOlWn1T21a6/z+fQpm5g6RBEYYl3a1dwbjEdOkQzAVzd7uU',
+    'eoQtY4Es+UpyEmp7J9mSTjakU/besEmzkJLddFs6dIYmaYedze4HQuI73Oc550g6sg1t5nYmtXR0Xp7X3/NyMBtNx/WFmifUXKch',
+    'iLZTNbI1b6QJb6ZneGLukkmnNHW/zk/C9+RrOz8/oyy2Vr2KazZ907HzLb+uvOua1TWj4LqOq1TqRmVD8eq64hp69f3F4pxy0zV9',
+    'A5+6bGN1RIdlamMdz71k3CJbVxzb84Vrhen80mypvFgolWbm3lvU2k295RnVbE23PENp6LfKlbruetmx8Qz8Rwd0y/LKV+vZMf59',
+    'bLyeHc90c9H+tZZdQYoF23EbumV+bMzrm5ajV6UbutUy5PYlQSDE0/ehIX+zaTg1gbxpmiY6q+tGxReHhi7nXVffVE2P/LLlijif',
+    '/2C2mL8mKmL45GH44rtw/7aAXAunx/vhi1fho6Nw97VwtnsYbN8Ltp+ropzDIwnbQLFz06hqtnFTWDR8aVl0jf9uGZ5fNquwYQM0',
+    'YcGvUasBK/BgwiK3RfjxyGuz5YsrdEPCQ5EQq24Ymx4jUDVuGO6mtKFNsMPUuu5JG3JCeXl6pjB7bREZOD45fXkghFt7wYut0+Pb',
+    'Qvj17fAvO2e7j+FBCHfvB/cfAidbwf/uka9P74X3f0izRajgRagmHKE0gX7TXgNpjny0nL/yO/3Kx5krb5evrLRH31JGM5nuf4yo',
+    'PsyWetcCuQuF/1wqLJbKM4msg6/xbCE8uB0+/QoEfju4/9XZ7p4AXIR7B0KyHMkFwmFVnyL6KSZiP59YFakdQCxZBnReL14rzAKJ',
+    'pz8cBZ/fFYJvD4Nn++GjHRArvHwTfHYS7m+BkA/OPtlH0W6dAFkps+DVrNHN+aHJSVHsIz21hqed/6Bahr3m19/RRjPEjcSZucXS',
+    'wtJUaaY4RwwA9P2Pb4SzO0enJ8fBV2C2X+yG+yfnUQnWp6UkR4eS0yeX265jGVkRfNkVFVjnG7af5SZ3V/i3hKu0r5GPMvICv4yJ',
+    'iUz6nTKFLM0vlYCX4OgkfLoTPnolBI93iOHe/Sy8//zs/okQHD4Mt/fQpoPjY5gR7r86zzoIpw3D8/Q1w9PoeQ29KTW0CUSOiNzG',
+    '0BDveg3O7cCnQQRAEONeXAFeK1arahA3HBpaZtIRdc8zPV9PT2mouFyOcamhsn04MStiqfDbUrk4N/tBrxcj47j9SLx5Iofg6wex',
+    'h0dsCygY+Hp3T6DGgHDGm1DwDKz45avgD69SJiGAs/kt1xaowinVscJjors4t8uJlqC6NsBGhyOhAwhUWxVDkmylIWsT9nC8GZup',
+    'ZDhHJvuhaZCHyNAjsygvzvyukELq0d+PKvgd/hFruQCsXcNrWb7WJn6e5Xxe4clXiI1kI+oJw2aNQQQF8sua1rKrRs20jarcpnQv',
+    'iwDOCPlG1Ww14KFurtXh5xb7hQDHWwW/HUBOYXq6uFBiDvyXnWDnMeo9/GT/9PgOwOJu8PkWevMAzKFMgYx1z7HBlrQ23TTLn9DN',
+    'dS9xCo5RNduL0sqqU93MtlVVpfsqnu+4BgviICNDb2RBUkZXIeoB4XTjRED3Nu1KEq4xjZhyGk3L8I2qhPuSUA2vwmqrVjNcTRQV',
+    '37jl428lmqjZLctSfMfXLS2TqK5qVEBRLomzJVhzjb5LnHbBX8GnVi2nshG7Nl2r+zodV72mZfqS+KEtymrNtHzYwQIlahP4fxW8',
+    'y/W935h+XRJxUVaUZYIV/BzLBFO+KqvguI1FXCDBpHXHtOm21JXAXi7jDp0OORwcfflaca6wIspUB3QWigIyrEbOdzfb+KBh2qE2',
+    'QbCGhAvlXLei+5V626+7zk0BmedSNkkE6C/kr5dxFZrO/p+C7R8EBg1/f02C1P6/CEp++8+zP/OxXrmaGZOJURBi8XAV8QlJBc03',
+    'QXCG6rR88IQy6kgFL/F1UcbnYW2RoBZdRT50OmLEOotpuIbB+thV5sHFpRLvwj/uBQdfsVBFshEe9sCF95jRB1uPw0f9xF9Mu2vU',
+    'Wp5uMbo7nZ+Y5dgGMDdYyguF6aXFPCYEUfB/JUT4syWcfn8cHtxLSVdAD4bg9WgHEps74ZNDln9BshP5rTI+9pMsxD4hyol7kKnR',
+    'lHiD5WRVTTctA3PPeAQwhy3HTBR54oEoPluWqdPEwA4OltJ0tOGkSjaZVHEGk2z/CPdIdoflTUsH3xlZ/iiVio2sKWA8zLEymJYx',
+    'wQjCYIXgzoqYn4mVAOr4Yiv42wNATZbmhiBwTh1Pd4LPv4CfI7oiSYdT83i7Qs8gyI+uSUYARgX9pg7wEcW9lr0hQDyPkY1QjMA1',
+    'rJGP6uqmb8wSH8gxr8Cv72hjmSimMQeOPKLPgSH12boXHEFyc+dfA6gUGJIOawwfVforkfOVNg/Yco6hLv1J1PGh+6GNOkjQiyKT',
+    '7udu1sGWJEn3o0UmRL1bxRpCHU6XJ7SM3CbAK7EZkRp1X+49kX7S/eEYeej/z+FBzoFhs6UItoCz/EkpuIn9A9KG6BHh3G+RVDrx',
+    'JEWcK5bKU8Xr87OFUoHUIcR0WJ4M/rpF3PbR8emLYyL/O/vBH454Y4K3J4fBl38kdvfpA8SEnR2Ctfce91RUnKoonZcTShm6djrL',
+    'K2D8TsPAjFSKUyNuvKJNVDh0IIglyqSeekNg4mGHWjGkMBBoz6GKRUigK0EnlhZh/LR0/zpNpHuoZutSdHOxRKRBlX6GdxI8WAhN',
+    'RxGJkNfp4CyZGQHkStfnSx8kmqNeg1qL82ISTR59OlgTURaEm2a5A5QWMpZNREHeJycxIaFZL4nFEoE6sHr8wVjtm7pF+NLwfzmK',
+    'WeQrWHmSHVUsSOCF951VCmVCO0pcMO8EVKuaruI0afXX7soQ8k1PhUEN/uXIC/ZeaKOhp4/Dr5XpXNu5qbERtYKpT6dzTfcNHKcT',
+    '1p1Vj2yGKmSL3JZNMkiS7dEhWOtB1OFH6rqNldQ87UBhVHCsG+iu6M00BzRtgEmGiQQzhZgBlX7L0eGapzY2gHoJu1XUBCK+FRFJ',
+    'FGUF0tVKy/XMGwYBMgUz9mzG+SWU70yjZIln+D4QD8KD5LW3G6XAGD0xam4NPDHaQ12HXBqP7srdXIT+UuQxloGwHzOAO17MQhJZ',
+    'MS8c+WhZv1KD4LfSfmu8+yE5K+pD4OayjM5k2i0jl4rHsJf2M3ggRypkIwVNl8DoZRjt35b4GM4EB/XqugST+IbNsEjloIjvF98t',
+    'T8/Mkhj19E/ho7sCdhee7VMI3Ak/uYOhl8/RcEL4DOLWgwfhPslEoeSEgd7CLMlfqO3BCXB+C5CaS1GQLgrmIMnkRWPJTA6HyGOZ',
+    '5CxQKZYKCwtL8wjw5CMDLU3kGmN/vUsyhp3gM0RtZCp8ejedMYR7r0mxvP0cauqoZh6UOOQ4I/d0cAYUN4txzDxRLWijPUJWyEwu',
+    'GDJ0wjUEc+BfvGObfYz7shcYwAX6lJWYvGZrFYIygBLdnxpaGzMasCBwc7cJ6Z+P3kNnTpuGVfW6GszOMWL4D2TPitOyfU+KdvNN',
+    'kL62DFskciBVJ0xZIYFgXZtYp7WXUS1D3hDFj7lWYxVzDm8aMcOQoxPbNcCCct0BUMiS3aMFvjbhT0TwJ8lXRn9F8yw56jMABPvl',
+    'sfGfs/ZXb42n1tIKmhqeFGuifcMAZHLsrJhRR9UMaZDZRgUYyV6+nGCe72wYtqcwG8/yYKtEmJNNoZhCeuF0LBKoAkCIvZjzZOlB',
+    'mIFkTVmVtYlVtQIoQQV6RedekkT7qhxJX+I7Auu8dVJ+s+vM45RkHxhLXpTE+2A8ecHI3pXlLhcaIganSBjhWvj/ryZ+unnX2zdn',
+    '3+q6V7xpS32xgbTSozeEuK3n4cEuFKDfBd8eInRFPVQAu7+97mmaUSO3Mfy3I73ESoQBQks3VRpTznCJSu9IkL9Vx7EMHcGWpwSg',
+    'c3sPiEHUOT3+H+x3YQwcIfH4nF4XH6yWQR5KA9yn0WrgFQv+rmD0Wl4W4ysZUSF9V9ZoW1HYJ3Y5A1+Vsd7hsXEyjktWVmTKV+yu',
+    'M5AKAnRIyCESsALqiZ8nNEYON/aOxkgbpIbgxcNwb4tvZXNqyAriMOzA+KYofDE69oZ4JIKlP3EGgWMkanI6km84ZpVCedXVYcsY',
+    'jshsBtXUxiEfSBs2LRiJu2hkiiRHLaroa5PeaWnnXHLxcExiNekU0e6xWduU2HKVFKNyOnFwrKqW4MUaxKBoNhccuGAM86OmJjyq',
+    '/MmaxoeF+EJn6tf5ufdINXV6/AUaabIxCaAQNp8ckmrq+GFw+8HATAHqrdOXr0m/55vX4cHt/psLZTzzdix1wlASvpDmOOBS2iMm',
+    'WR85pWI1Nn5FnC1O5WfjEpwYHd5A0UKKu0npb0ONj/5C7s/REAbY2akgyrA0ym94LE3iDtTNvtFo+l420422Hphc/HRSca7B9oiO',
+    'y0B4SGM3zBqf9AO8GbZECZfT5QCbrtIaidh3Nz6RfYy8BE3QrEYJAsosbZ5ojlSHMEQr9uni0hzaF3h/sP0PrsoNj/89qMEJVeEr',
+    'qOWF+eJiKdyHDG/r+9OXP0BReBT8eBvzv+DHe2hg28/BwILDV3yP6GAr/PTZoJZdZvxCGSYAgL1zKNyRx0tp47iA0aEhLrXFiIBl',
+    'G9jHagvKRYx8+DkyD5iQQf9bXLpOzBZS1IM9IT8jnD0+CX/cwz6GAK4X/vOINVKxPj79/iT4+zHLdsnd0dOj0+O9s92DQb0L4m2E',
+    'fD7lZtabqxpYJAtcdj04CX5TK0yEyOa3ox4nnzVBxZ5Up+wl9m0G2KzTnqpsMXiymjHq6/HhEojA4NifXMUFXELJhWevgotsYAhJ',
+    'RHdZi4XXV4klLVfI9LRU0pfjDyaDapL+TgxCNRa3Ox06O5Xznr8AInq6tuoxv546im/Vk4ZZjJvMAM+efAk2hZ+wi799lPZO8MVw',
+    'e19gF+zh04fomF/+EQPA/YdQaUGJtpeUY+fUV7EUu7GMOK0mUiVXfJ7W24igw1LkgfQ17sQ1IE9urYGbId8YVdN/HVBemsv/V35m',
+    'Nv8urYohtp2+3MJMDcAm/rsBbMq92Z8PpCkndUMf4XqlAnoAwnl1RfVzNMiKKS0JLbkUfowOlmkfCShk17EsdveWX4UiYyoeizpH',
+    '3KzkMZcUgE4LshbDL9FHEh6SeaqOm0Lse5tWXDwRPQrlbnLJVUSfbGoGhp/8/MywOBJNggS33TD8ulPNihgPRKVu6FUo3LJt7J45',
+    'rvmx7pMi7l1Ddw0XckoieEWcol3NKyVI2cWsqDebgFZk7ghJH7v0urQnF4ssRlY8c83WrSzHKh3ppnikbaHk1m1DbmP/ndwctrvk',
+    'cpA8R80fNg8pkOIbwu7guxJ2f4Pr03c04q9LpfmyOBxvxxosb3JN03MJQxvO2AyPHF2Q+g4Yhj1+/oVML3Wcq6eMAa/1k95Ycusc',
+    'ryf6SDlMcidAhkkDl92lkz4uDpIOcDRKXsgwZHWmV+/zL460LukrW5vtChR1bmT2zBP6fQb7dBxr6UYzt+1P977II/lzD92uYJnJ',
+    'GcMkbVmTKl2cKs7NFcifDQGUTRUWSvmZOTHXc1aE9z9jVzY1K9KrE5bO92Rah296I8cTBE7S33OXkcxUE75/Ts8mI0SRZctsmH6H',
+    'Prds/YZuWvqqZXTGx97uzM/m58rzhYXrM4uLIKHObPG9mbkyVjszC4VrHdOGvMCsltdc3fZZ5zatB1nm0TXd8oj+MJLdyiVaj58u',
+    'QmZ2cRbZ14C+fZdlUSRBkdhFAuvjk/ynx/omI/wl1xX/B1BLAwQUAAAACACiJHhdqOot+GQJAABWFQAAKgAAAGdwdC1zdWJzY3Jp',
+    'cHRpb24tYnJpZGdlLWtpdC9zcmMvc2VydmVyLm1qc61YfW8TRxr/P59i6J0yu8p67UCgrd0tyhuQKo0j25yOJina2ON4w3rX3Rkn',
+    'pMYScKHioFLbO1KgSiq40kOccrocTXU5Fe4DxZvvcM8zs+usnUA5dOQPdnee19/zOnbqDT8QpCZEg1QDv06o51dYFt9pbsBRp1We',
+    'PKvydAPeHM74IYnfQ+InThq2qCXP8P3wtFV1XHaxMF3yZ+F7O0nYDNwE3VjgVJbYZBD4gVGusfIVg33WtN2Yw0zbTVEz68sJza2P',
+    '/EXFdki17C/yiIpdlVRl3+OCTEyeG704Xbo8my+UrOF3R0bO5AbUSSGfL1k9VmoeWyXwpoE8aihlZp0J2wSTdT03UG16ZeH4HuHM',
+    'q2gB4wYXtmhyY8V2m0xvwRdzNXAEu8Dsihadtei47wnmiVRprcFoltqNhuuUbRSUXua+lyPlmh1wJqymqKbeowYdtwGJFLIFvgsc',
+    'np/iwg8Ybes51IHaPyrmZ0wuAsdbcqprmrJAz7UHbL7mlUnX1ABMGfMra2DuZ3rLZYIsrgnGrUxOwVCuNb0r3JpbyFX9gNirtiO0',
+    'xAnxq0RySq4hS340XeYtiVpOxkuTJx9YpzPyn0HH8hOXLhenPpkET8Lv7oXP/x5u7ZLO+u3O9i45uPGyc/d25+4Tkxojw6f0nNJv',
+    'Npq8psln8EEEa4ClaAYekW42EB5trFmtssAE4wA8Rct1U/hFCYJGAb33qH7tGm21KQgBonKtJWqBv0owsIlE0yiK7ZonlYRb6+Tg',
+    '4Ua4tXew8SBc34MjE8W043zqw7UMwApWZMEKC7RWxQksLABz2Xc8zedmza8z+KjpBjVdv2y7qaWGSPHmIi8HTgMlpBalQVQ3qgws',
+    'nao3XGvJ9Rdtt1RzuCk/GmXgvWJNgCbT81cNSJ0Zu84sOo0iyfnZEikmREY+0rbVauutARLVgFJkydhKKLr1o4GJRqurX6mLtbR1',
+    '0/EgGyDxY0lcumthFzF7AJDgYIoZkJ+69SEqj5kQPUtxmnalAgRc08+a+NlYtDl4g/Ky6fTwyXfNDPwNZ+kQnuakEEx4KA4sKVDU',
+    'VxvGYW2o0khQFhikS8CC1KwP9bamaIPo41Hy36eSdZrKS0S55OKeU60ex3EuAJwSpBOTM5eorux2qoiHWZPEmBBcnLAs2u+kHiV6',
+    't6WMZE4ZrTI2SnohXyxRow6A2Uvw2mUl4Q8vwi++7DzeJOH9nf3nO4mUbUfqFfZ+4Cw5npU0RH1SROk0GQ98zlPqIxmdnSKQWC4n',
+    'XDiui5XfdAJGRI0RB+TBkexblJPA9irQehu2ExC01oydVqIGB9OfYlj52ex8ej6dNqFHiOhMV50ygeRouQxOxlFNjbquv5rKS2Jq',
+    'REz96P/ODjCmERV2vgTq0LVrfsUCvPOzpan8TJH2d+eTmRFozccq/lgyc2i85ydLBpmFKBgklmMcz6OsQp5RmFdg8ucSKIP0NP9E',
+    '/8YnDHxkN7Y8+RBHDkaOFc8j9AjeZbVE4ZWewjcTu46HPQF8lbMyjQFctMtX6OBgLxTgDdVjLUT1+qg5mHLKVqHeeW3aB0BRtjL2',
+    'ELJTmJnYedCzLE3/BoNv0aGkCKcCzjpizcSz49yN1Ld7nLU5BJZbLZqm2TlasXlt0beDilkTdaxxwa6KtHxeMMDJRsOEQd9DuIzV',
+    '1zNY7RVb9UW60E5AdhSRwcH84jIrC7Nm8/yqpylbjCS2egI1ZfAcLg6GgJguWIphLsmw0J+scRYUWbkJeK51e9I7FVa1my6MhqBM',
+    'KGduleaIMrz3k1hzWeILoU2P21WWcjzX8RhQgGEeuNHDVZX9yfYgYaFHclzAJC0mUgoM6X6A2V9P2WqyKeZ3uommWnCycjJHlhpE',
+    'Yoj2bzKJ+Ktkq3IT95FzAJ52OC5xEzMQUF1/ZZrITUNuhj1d1U4WG4x+yIIxZkN/J69JS5jJs6NTBaDd373e+es2zP17nWe74f2v',
+    'w/VN0vnp5/Dm9sEGPD3eDH/ZjlosCV/e6/x5c3/nOjnYWIdWe7Dx7HCTyQzrv5JkR2u14aTVikiPzACEODJfkWj6W8mvQ2N2XyH/',
+    'aPkr6tepwlb4Kl2uL/twS4XqRCQ4aHoebGcQlovFS7hxPV0/+PaPJHzyDWxaJPz+m/D+Lbke3tjq3ATI//QEYd//117vIgYIvx/n',
+    'Rq8bLTAmm/QCAAuE6mFyvrbj0fC/++M3xf/DIZVAcsHc2A0fbR7x62golHKt7wgqS4BuPl6zPVjeWg27yVklK4Ima78CHf9KfPxW',
+    'IMQa3yCF+oxTZz23j7dMLLzaHaf/ZF8KVyqvV6o6dx2vBVZSkSk/aelP51HdvNQ3n9bmRlOf2KnPM6n3L6cWWsNnjOFMpq1ruM+g',
+    'AU0cC2d/m076JAUdN3UHB0/Is7mTC6+r9SUmlIy54QX9VwVHmMWC8ZOy6w2CpQiPUZZYQ0fiNXR2tHQhsYaG97/o3LlH9p+/xAb5',
+    '/a24C8abp7p5aQxvWnqrK1C+qy0S5hFcKxMXsrPyMOp12dOYuFL1G/AoE6fz46PTlycLhXzh0NI34O46Fff65w9wIEA1k/DBk86P',
+    'D7Dfd3Y2wz9sHXx7O7zzc+Qs2d95GG5dJ/H9dh0q/+vOVw/DzRe4lQNJeBdHyW7n5m74FEQ8vZ1Y0LEUFVpRoFrqehTlAewr7QGI',
+    'eiPwcdM07WBpBYI0OChHJmDpuyus/1SH+Pf+mnHkB4zDG6G8ks0064uwm8RymLdiwoXy8lhhauL8pPzB5Nq15M8n6h4om6FiNR0+',
+    'BUvAEgrBTgsGwn8fWsOZkyPq+QPrzOnTp07DvAV+bJY3t8Pvnh1sPCIHX20f3Nnr/PjiuEt3184+XKIrbM/NU1JHt0vX4bCTSGOM',
+    'w9sSNTS4kaJA32XYWTU67732Ak2Ay8zMez3rQZa84po69Aab8BCo3N+5AUkCSYGzjez/tB4+2ojz5ejII+FfbnV++DJLxkXgDo3P',
+    'w2hNuup7GpUpTFVhwZU7Ug53eM4AlthheawdFgv2icnRiYnC1MzF4iQ9S2Eode7+O4oI5juMr84/YJbJYMnJ1i1ysr+3Ez7eJbAo',
+    'dZ6v94Rv/587nZsPSF8KIUln597+f/bi8EID6TJDkcDERKexRv72S0+NQSJ0c/OqI8bR9uGcqhvYV6Nfqbiz5EEkobrnaHHq/NQM',
+    '5hk8lCYLH9MFPZYAeClKmQz9WEWgqlckSCrWMvi7mo5F+V9QSwMEFAAAAAgAoiR4XcFL22zbBgAAyQ0AAC4AAABncHQtc3Vic2Ny',
+    'aXB0aW9uLWJyaWRnZS1raXQvc3JjL2Rhc2hib2FyZC5odG1slVdbT9tIFH7vr5h1tS8rEnIhhDoXqerDqtJK24e+V048wdM6tmU7',
+    'hGwUCaipKLACWiihTbJUhaV0qZRy2aZadh/252TG/2HP2E5wINvVvsQez8w537l830yy38h60a4ZGCl2Wc3fyvIHUiVtNic80YV8',
+    'toxtCRUVybSwnRMqdikyM/iqSWWcE+YIrhq6aQuoqGs21mBVlci2kpPxHCniiDeYIBqxiaRGrKKk4lxcAE82sVWc//7BQ9S/OKEb',
+    'y6h/duE+u0Bst9s/7WYn/flbWcuu8ado6rpdL4GPSEkqE7UmWjXLxuVIhUxYkmZFLGySUqaoq7op3o7fSSaT6UxBKj6ZNfWKJou3',
+    'S7HSdCnlLwAcCi5jUSWzit34rl7Q5yMW+Ylos2JBN2VsRuBLo6DLtXpZMmeJJsaQVLH1jCHJMl+VmDLmUXwafqbhLVOW5v1AxXQi',
+    'Zsw3lLiPFGxiMTEDK1Si4YiCuT8xHk02lERoRfwO7DHqo2vSDQsXbaJr9VAUVYXYOONjFOPg3tJVIqPbcgpPyaVgImJKMqlYYpw7',
+    'HiKOeTi9YPgEijVUqYDVukwsQ5VqYkHVi0+GKxLeCqIZFXvCxvO2ZGJpolCxbcDDgYtEUyDhdsYPOx6LfTt0xTdfhxIbfgrDLswU',
+    'cXFm4DTl+QychEsXm0nL6VhQWz8FXvKqfq6mYzBXMS2YNHQCTWhmykQbZHIKqhQYjUJGdU2WzNqIeTxTSuBh6ySmpgpTyWCHCNmR',
+    'CiqW67ohFYldE6OphlWW1Ot5G63d9MBYKjEtT6cbhonrHu6IBWawCONI1ZSMjD6HzZKqV72RKGm1KmQ1iM5vjeSN5kk3opYt2RVr',
+    'NIhUKYnl/6zBOBSNKDZN3awHmO+kE3JypiEDx4lq1cMWUSwz5Aekp3yzBRu3spMBY7NKPE+XztEVxVnrkr5tZQtmHh7sjxPEdj4F',
+    'fHd3mv0esB723Moa+REtQKzb65/tu+ubKBaNR2Po78+o311knU1Ez3qs3QPpcNj+jm9+aPCYrq3QtYMounsfsdfb7PQjay8MkLSb',
+    'iC2dsNfHyN1p0Q2HHl4i9mydfngf3vjgPnKXDvgcdd71P3XpUhNcOrDem+ufXfZ7KwO3nU26sYfYvuPuNSEcdrQA8a2y1YvAXHbS',
+    '4HLmkzqfVRL5eBQNEhEE+uc2fdmCLCTyWY+d+YfYLFfm+90F5G612FoL0CL27hKgItrcpKvbgz0eVRGRc4IhEVNAXNT5u2VVoWKC',
+    'J19FvWyo2IbveqkkIGjfIlZ0FeqZE4JMuhtdtrvJHPDytM2cT56/MDhQ/0kfWtaniOcTaKVBYEI+WOvu7YC17KS/5NpSowaHhQrI',
+    'csKQkEKeb+kcInfbgZz0P/do5z0vz8B5EPPZBZTtyq5HxTxrnwfovITAiIfBS+y06Klf2/0We3UOZeEr6BeHdhf63ResszyoNfzQ',
+    'wx5vCtpZhxT0T9c9Y84B/bAMdtjeAm8QtnpAj9b5WcVa+7zKTg96C2rrI4FnUN/RSiei6J4i2aHTzg/SSxKvdihBqg5iKOTvgQYQ',
+    'rYJRldjKYPfYjJZ1GavWuJwGLQ7tQ1cPeSmhv+nPvRvlASW4svQDsaCQQ3zIfeMM9tEPx/Rtm7WdwEI4AWDjehh6xR6HymfroLLu',
+    'zjkU53pJA0aDJ9rd7v/Vo/sH9BiqfOS4r54jdrDFkbHOFttd5vWmi226BOG9OAjMehg9y1xZzvahnVdGZWIY4FUQV9+A2aMxI/a2',
+    '6772WoKerrDdj39/BlP015OhtADSo3X68mAM77/eG8mo17K+yAUty5vXbfbY7y3egeDJ75Kg3Xcc2oHmXvmNaw5H5IvICHXaXKnO',
+    'wUZgINTqPxpYu3ufawqkhyutz4qgMVlnm+2e0F+eAyiud7zV19qBTILTJvvS9PYCirW96zH60uDnBLGLFl0Hye0tcK2GrSGVgivT',
+    'I+9eOZAqrVIuYBAuOLpzAtwnYvAqzfuvfHSlO4GPCwj1EqVAFPtdZ5itlSbyit667gvgWY9Synh3ga/Ev/tJTP0vR4mpr3uKj4YU',
+    '4o0lzWFgrlc08ACpOxzLekOqWHgs6aHTBwVoXwJqXv2jBWjYzkm/G2JaqB8N37V3rbiyGQxNHe7sg1F+5DTg0jqUAk8vgZnDTrt5',
+    '4gXJ9Il7Q/lMXDKxpYwPatF9yg+lFc7d6/olkznPwGO9YPGswngoJKddTmZ/B78A8PSEbgQOpwlcU27QFrE9h74LDgHOSa/p21t0',
+    '7cKXpTe+NY6LU+W4O4HGnWHBabq/CErsvloBe+AKThOPuGdgtRVO2BipKJrEsJFlFnPCpGQY0cdeiP5nePH/uP0DUEsDBBQAAAAI',
+    'AKIkeF15osnbqwcAAKYRAAAsAAAAZ3B0LXN1YnNjcmlwdGlvbi1icmlkZ2Uta2l0L3NyYy9kYXNoYm9hcmQuanOVWFtvG8cVftev',
+    'GKFAZheiV7GQoIAWqyIxhMBFEBuVij6khjHiDrlrLXfZ2VnJLEVATenAsN3GbqVKdijBgeXGLlSAteVERdWX/Bzu8D/0zGV5EyXU',
+    'ICAuZ85tzjnznW+Fs5SilLOwzLE7U07ilCMaeaHvLflJOavRmDtVypcjKh8/bVz3rdC33ZmIclQnIfNiuol+/avPVyhh5eAmYaSW',
+    'WlFSJjxMYicgaeCkUVim1lXbloYsLLWwvbWV0jQFmRWeMFKlcu86pzULS+XoSrXOr0jJKxtXpTCG4MLKuGE7CFNQbjiM1iNSpiuc',
+    'cGrFWRSVMC4NROuEBzGpURN0KqU8JbWWpQ2vQqKUujQqAnM2SJRRT/5wZypZXJZGUA2ChSgtTu/yEmUsYVrRbkpNaTNLQVduX0ti',
+    'Dqny5LM7tluOSJp+DkE7PKlWI2phZQlrg7bbGvqrE5bSmxCDpcKxmzMI6eIwsumpNQeKVrPgVAhBZmZh3QFPjKe/CXlg4YDzOrZt',
+    'RnnGYqnlDkxkLCrKZsGG7YI+rDkJC6thPOt5g9zpla0tuRskKZd5hH18deHnzofwgdrwgCWbaFmewML9/bY4PEa9k+3878eo/3Qn',
+    'f33Se3uGet2n4mAbiRdn4utH4mAfif/u5H/t5C/PUN5+ITpnon0qnu04WB3HxDyts1QglzSV7JPWDEkbcRkNkknqocWSjNPSWuI3',
+    'VC5lxqTOePirlNWyu73uNuo/6YiHnf5uB4m9bu9NdzTgV2fi+fa0uE2BaFqHB+qRTRJyVKG8HBj3zRrlQeIvyjA8z8tin1bCmPq/',
+    'wJ8tr+JFfPPGyiouBZT4lKWLzU8ykGbh71UtFvGnkAjKEJ6TgZew6bMrq406BV1Sr0NKlOj8nTSJcavkOI51zlWztdiUi4u/XLnx',
+    'hSNvflwNKw0laLfgMzyJTzgxpygO5UjTluqY2cFasj6WRqnmmAuztaV+lRMfHrHOpdh7jMTDo/6jV/2/3RcP3uUP7+cPj2QOTeGl',
+    'ypQyMloBl4GlCqivsQ5O1hfPw9/54qrJM1QgFH2OddpASQV9iWvk7u1yAFcLl/QziaL09sfB2M+FjwJ8y4aLC2oFGihvTko5h2yl',
+    'X8LOLelCowYg6MTVHxd3lAgUWfzxPoJuEW/+ieCW9LodKNvo2sEZ9Jx4viu+38bSfAE6uPfuOP/mHsq/6/R+PBUHp4vQBJZ2AieM',
+    'aZkr80/b+YtH0qZu2f5uGyxjew6jn35Eot3J37THnIyYOR/r/n1pabcN1TFWfhuLdxDAGfoYLPS6bfTJddTfPxU/dMCOiUZm0KmE',
+    'G/R2kGQsncP9Z4+Ud6258JFRHVcAXOSQ9xEdXUKZ3zvJmsROg/HXgjDyGY2HuKftMFqWkyqicZUHGpSN4mhd5HnE938wCVe3+/CJ',
+    '2LsnDk7gnn897EUkvn2cvz0FBNsVhy9Rf6etc58fvhIHMoknJp+ql1W6pbX8L0dIfHUsnr3u7+4X0GC6GtB9tCchOtmTo9Grvh7c',
+    'PcpJGKXeYAiXGQVRM4ctbPaxXeIhj+iFcmlWqxHWADlAoHrGLxSsM6qTjpCyOJY4iNbRd0s3E56TK4z+LqNQudA3cPxh6eqC7WpH',
+    '44nv//lM/HsfpgEC7ISU5o87CJIGs0FCqviuCzXv774uoEDHYc7oALTR2LdUWOYYtitneZQAUvpmhI+r+P7yBniW05bGFLBdj1xc',
+    'smxvqQmNU0gmYPuDD2a1KbtpTHKWUXeIK7KX5icPDb0VQCcqlFzStUNoyuEngFbKlxT/WDD5Vo2scFLnGPAar8EMXqf+7bXMhwGH',
+    '7cL+yJSBMl5YzbWMc5gBElKl3HgxoJfFf46hg48AB1SPH0Crf2v6Wt2IAqDcgVtj6Hxiy1D6dZ1XlsWWAm2V5ElwnprEOTyvLeNS',
+    'E2ZPMW0M0rst23Yn2kCLD1LXUt8tYFdEDlrNzZaaY60xpShKrphS4MZttYzJEewwHk0Aar81ZS7BqTlJ123ZVpJTGtLlKn6pOomz',
+    'hkmHFJTnGonWbhZAPxZUSWqCJIxtAMlGc4SttlozMkqD/RBoEqsqeOeLoDj6kE1O8lzbnaDh6cU0vKQI05QSuSaaeuPSUKZzrv+X',
+    'X2m3MdkIqwRiBTId1tcSwnxnk4WcrkJtrQneCr31M3V+TZlsdzBQZaP3v+kqJmr8K2qq/L99Bxg+Rk2mz4GhrrpIchTkPzwVe8eT',
+    'oRcZihII6tIUDQK8FhD+2c1VZCZ/MdEVoVYTCLw82EHi6Ik4vDckUENsiPg5cqTdq2s2SBS8kITV2NIaDrDrYbQ14GxywFwSrnan',
+    'Bc+5K/TdgTGJGRMTWQs5NVK31KO3pL4c+aIhGQee07/TKKvazp0kjC1YhXXJ9fWohZeL7fzBSzV///Eq/9PpuWmOL+xZSAlgw6Vn',
+    'nJJFqaLSeNnJCrILxervnojnnXGye2FIKdmg7xVQQd1w6cbaHYADp8KS2nIM84am1vtwXlUFoLbekiS4pS+y2hpViDEkwvYt274Y',
+    'AQoqfDkEKMpjT9q4+FRNTUkXZ6cy1dbF4ZiVKQGZHVv9T0FBQ/O9YXDMTguamA75+tT3SAUwQH/a4s2JIj17J71/dfOv9qe8Yk6+',
+    'W/4PUEsDBBQAAAAIAKIkeF0+PMasOAEAAHYBAAAkAAAAZ3B0LXN1YnNjcmlwdGlvbi1icmlkZ2Uta2l0L3N0YXJ0LnNoNVAxS8NQ',
+    'EN7zK85YmmRI0matLYgOTsXBTUTS5Gpfm7wX3iWx0BYUOyhdrYggOFTQ3cGh/yjJf/DF0uXg7r7vu+++wwM3I+kOGHeR5zDwaaQR',
+    'pmBjJiBhCQ59FmmpT5PrkMluwzw5PT++OOtCEIJtg94w1Zj7Me66lm7p0GxCchtaWiDi2OcKlwMXIULPDTF3eRZF4PWabZjPYQYY',
+    'jAQYxde2/LiDZHIDjFPqK0hNGZMdpQTF5xbK1aZ6earWr+Xyt3x7dowO4JSl0O7AQvuXtxEMNjT7WTxAaSZSBEjk5CiJCU5OjXEo',
+    'iVhq6o5uXbaurCPPs2aBWooIHZRSSFPv17AxgedB+f5TPtyrCtV6qW5W6+9i9VisNore2evXJsy2tTC0fSL7sHQNpxjsXicZuIRS',
+    'mXHiMWl/UEsDBBQAAAAIAKIkeF0fnvLWAwIAABoDAAAtAAAAZ3B0LXN1YnNjcmlwdGlvbi1icmlkZ2Uta2l0L2luc3RhbGwtdGVy',
+    'bXV4LnNohVLPaxNBGL3vX/E5huzuYXeTXArGFESFXqwi3kIom91JMs3+YmY2Cm2lxT3UpsWDTSliRCGiXjRIhAj5i7qT/8HZbBqi',
+    'h3oZmG/e9+a99323b1kxo1aTBBYOetC0WUdhmIOB4xAiEuGWTTyF26y7w8KYOrhW0O4/eHLv2VYNHBcMA1BBcwkNbB/ntxLSERSL',
+    'ED139byR27SNeQ0Vth4/emh5oWN7RjviBoubzKEk4iQMjCYlbhsjxQl93w4kcw+C0MWwabm4ZwWx50Fls1iG/X3YA+x0QlDTrzPx',
+    '8RCibhtIwLgtIVnLLjM8ziD9PAPRH80vXs8HlyKZinfnploF/IJwKFfhQFnQGxhU0tK2Y7+JqRbR0MGMmT1MmRTFzAxjssgjXEMm',
+    '0uulhn63UtH3HPkYetjElIZUQ9sZbJdBpQJiOBGvjuQJ80Ei/5wPvqX947Q/ku3Va/5MhFbWD1SFtKBel6mtJYygVruu5NEhaDSq',
+    'wDs4UEAawM5iTn9jLBkA5SbrIKVFlrTS3A08iwyl0PTHFEQyEr8vYf5mkp6dX40PQXw4Fie/lsrhajoWn6Sj01MxnIlhAunZd3Ex',
+    'EW/H4ovEDk6EjHgFV1fsyz6RvE9/Jstp3MnFv7x5EVZ2FmSLmWW+/K7cNTB82CiV8nVbt6c4ERhP1+p5oJaJ/skKKf9P8Q9QSwME',
+    'FAAAAAgAoiR4XYqjaSR0AgAALQQAACMAAABncHQtc3Vic2NyaXB0aW9uLWJyaWRnZS1raXQvTElDRU5TRV1SS4/aMBC++1eMOO1K',
+    '0bbaQw+9mcQsVpM4csxSjiExxFWIUWyK9t93JrC7bSWkyPP4XkMhDeSutWOwjKX+/Da5Yx/hoX2E56/P3yD1Y5zc/hL9FBir7HRy',
+    'ITg/ggvQ28nu3+A4NWO0XQKHyVrwB2j7ZjraBKKHZnyDs50CLvh9bNzoxiM00CIRw8nYI0zwh3htJovDHTQh+NY1iAedby8nO8Ym',
+    'Et/BDTbAQ+wtLOr7xuJxJulsMzA3AvXeW3B1sfeXCJMNaKAljATc2A6XjjS8twd3cncGWp/dB4agl4AOSGcCJ9+5A33tbOt82Q8u',
+    '9Al0LtyywWKg4hxjQj6++AmCHQaGCA51z14/1c0zJP1MgcZ7RIEq196f/nXiAjtcphEp7bzTeYxsZvxl20gVGj/4YfBXstb6sXPk',
+    'KHxnzGCr2fvfdvZyO+7oI0q9SaADnD+vem+FvhkG2Nt7YMiL8TZ/2ZmIPkQ8vGsGOPtp5vvf5hPyrwXUamW2XAuQNVRavcpMZLDg',
+    'Nb4XCWylWauNAZzQvDQ7UCvg5Q5+yDJLQPystKhrUJrJosqlwJos03yTyfIFlrhXKvwHy0IaBDUKiPAOJUVNYIXQ6RqffClzaXYJ',
+    'W0lTEuZKaeBQcW1kusm5hmqjK1ULpM8QtpTlSiOLKERpnpAVayBe8QH1muc5UTG+QfWa9EGqqp2WL2sDa5VnAotLgcr4Mhc3KjSV',
+    '5lwWCWS84C9i3lKIohmN3dTBdi2oRHwcf6mRqiQbqSqNxmeCLrX5WN3KWiTAtawpkJVWRcIoTtxQMwjuleKGQlHDPxfBEXpvavEB',
+    'CJngOWLVtEwW34ef2B9QSwECFAMUAAAACACiJHhdaz1M2aMAAAD1AAAAKAAAAAAAAAAAAAAAgIEAAAAAZ3B0LXN1YnNjcmlwdGlv',
+    'bi1icmlkZ2Uta2l0L3BhY2thZ2UuanNvblBLAQIUAxQAAAAIAKIkeF0s2SrhHA8AAFYqAAAoAAAAAAAAAAAAAACAgekAAABncHQt',
+    'c3Vic2NyaXB0aW9uLWJyaWRnZS1raXQvc3JjL2F1dGgubWpzUEsBAhQDFAAAAAgAoiR4XbCc5233EAAAcSoAACgAAAAAAAAAAAAA',
+    'AICBSxAAAGdwdC1zdWJzY3JpcHRpb24tYnJpZGdlLWtpdC9zcmMvam9icy5tanNQSwECFAMUAAAACACiJHhdqOot+GQJAABWFQAA',
+    'KgAAAAAAAAAAAAAAgIGIIQAAZ3B0LXN1YnNjcmlwdGlvbi1icmlkZ2Uta2l0L3NyYy9zZXJ2ZXIubWpzUEsBAhQDFAAAAAgAoiR4',
+    'XcFL22zbBgAAyQ0AAC4AAAAAAAAAAAAAAICBNCsAAGdwdC1zdWJzY3JpcHRpb24tYnJpZGdlLWtpdC9zcmMvZGFzaGJvYXJkLmh0',
+    'bWxQSwECFAMUAAAACACiJHhdeaLJ26sHAACmEQAALAAAAAAAAAAAAAAAgIFbMgAAZ3B0LXN1YnNjcmlwdGlvbi1icmlkZ2Uta2l0',
+    'L3NyYy9kYXNoYm9hcmQuanNQSwECFAMUAAAACACiJHhdPjzGrDgBAAB2AQAAJAAAAAAAAAAAAAAAgIFQOgAAZ3B0LXN1YnNjcmlw',
+    'dGlvbi1icmlkZ2Uta2l0L3N0YXJ0LnNoUEsBAhQDFAAAAAgAoiR4XR+e8tYDAgAAGgMAAC0AAAAAAAAAAAAAAICByjsAAGdwdC1z',
+    'dWJzY3JpcHRpb24tYnJpZGdlLWtpdC9pbnN0YWxsLXRlcm11eC5zaFBLAQIUAxQAAAAIAKIkeF2Ko2kkdAIAAC0EAAAjAAAAAAAA',
+    'AAAAAACAgRg+AABncHQtc3Vic2NyaXB0aW9uLWJyaWRnZS1raXQvTElDRU5TRVBLBQYAAAAACQAJAA4DAADNQAAAAAA=',
+  ].join('');
+
+  const WishTermux = (() => {
+    const connectionKey = 'WISH_RP_termux_connection_v1';
+    const jobPrefix = 'WISH_RP_termux_request_v1:';
+    const recentPrefix = 'WISH_RP_termux_recent_v1:';
+    const hash = value => sha256Hex(new TextEncoder().encode(JSON.stringify(value)));
+    const target = () => [location.origin, location.pathname, state.currentRoom?.chatId || ''];
+    const room = (entry, context=target()) => hash([entry.id, context]);
+    const error = (message, code='TERMUX_JOB') => Object.assign(new Error(message), { code, noAutoRetry:true });
+
+    async function parseConnection(value) {
+      const match = /^http:\/\/127\.0\.0\.1:(\d{1,5})\/?#pair=([A-Za-z0-9_-]{32,128})$/.exec(String(value || '').trim());
+      const port = Number(match?.[1]);
+      if (!match || port < 1024 || port > 65535) {
+        throw error('Termux 관리 화면에서 복사한 127.0.0.1 연결 주소 전체를 붙여 넣어 주세요.');
+      }
+      const base = 'http://127.0.0.1:' + port;
+      const pair = match[2];
+      return { base, pair, id:await hash([base, pair]) };
+    }
+
+    function connection() {
+      try {
+        const value = GM_getValue(connectionKey, null);
+        if (/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(value?.base || '') &&
+            /^[A-Za-z0-9_-]{32,128}$/.test(value?.pair || '') && /^[a-f0-9]{64}$/.test(value?.id || '')) return value;
+      } catch (_) {}
+      return null;
+    }
+
+    function saveConnection(entry) {
+      assertGmStorage();
+      GM_setValue(connectionKey, entry);
+      if ((connection()?.id || '') !== (entry?.id || '')) throw error('Termux 연결 설정을 저장하지 못했습니다.');
+    }
+
+    async function api(entry, route, { body, timeout=10000 }={}) {
+      try {
+        return await aiGmRequestJson({
+          method: body ? 'POST' : 'GET', url:entry.base+route, body, timeout,
+          headers:{ Authorization:'Bearer '+entry.pair, ...(body ? { 'Content-Type':'application/json' } : {}) },
+          label:'Termux ChatGPT', localOnly:true,
+        });
+      } catch (failure) {
+        if (failure.code === 'WISH_USER_ABORT') throw failure;
+        failure.noAutoRetry = true;
+        if (failure.code === 'AI_NETWORK' || failure.code === 'HTTP_JSON_PARSE') {
+          failure.message = '같은 기기에서 Termux 공통 연결 서버를 실행 중인지 확인해 주세요.';
+        }
+        throw failure;
+      }
+    }
+
+    async function models(entry) {
+      if (!entry) throw error('Termux 관리 화면에서 복사한 연결 주소를 먼저 입력해 주세요.');
+      const status = await api(entry, '/api/status');
+      if (typeof status.connected !== 'boolean') throw error('Termux 공통 연결 서버 주소를 확인해 주세요.');
+      if (!status.connected) throw error('Termux 관리 화면에서 ChatGPT 로그인과 요금제 사용 승인을 완료해 주세요.');
+      const list = await api(entry, '/api/models');
+      if (!Array.isArray(list)) throw error('Termux 서버의 모델 목록 형식을 확인해 주세요.');
+      return list.filter(model => typeof model?.slug === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(model.slug) &&
+        typeof model?.name === 'string').map(model => [model.slug, model.name]);
+    }
+
+    async function run(cfg, systemPrompt, userPrompt, options) {
+      const entry = connection();
+      if (!entry || cfg.termuxConnectionId !== entry.id) throw error('Termux 연결 주소와 모델을 다시 확인해 주세요.');
+      const checkAbort = AiAbort.guard();
+      const context = target();
+      const checkTarget = () => {
+        checkAbort();
+        if (target().some((value, i) => value !== context[i]) || connection()?.id !== entry.id) {
+          throw error('방 또는 Termux 연결이 바뀌었습니다. 기존 요청은 관리 화면에서 확인해 주세요.');
+        }
+      };
+      const deadline = Date.now() + options.timeoutMs;
+      const request = async (route, body) => {
+        checkTarget();
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw error('대기 시간이 지났습니다. 같은 작업을 다시 열면 보관된 요청을 확인합니다.', 'AI_TIMEOUT');
+        return api(entry, route, { body, timeout:Math.min(10000, remaining) });
+      };
+
+      const payload = { model:cfg.termuxModel, instructions:chatGptInstructions(systemPrompt, options), input:String(userPrompt || '') };
+      const scope = await room(entry, context);
+      const fingerprint = await hash([scope, options.taskKind || 'extract', payload]);
+      const key = jobPrefix + fingerprint;
+      checkTarget();
+      if (Date.now() >= deadline) throw error('Termux 요청을 준비하는 중 대기 시간이 지났습니다.', 'AI_TIMEOUT');
+      assertGmStorage();
+      const stored = GM_getValue(key, null);
+      // Deterministic first IDs also deduplicate simultaneous submissions from separate tabs.
+      const id = stored?.id || 'wish-' + fingerprint;
+      const fresh = !stored || stored.ready === true;
+      if (fresh) {
+        GM_setValue(key, { id });
+        if (GM_getValue(key, null)?.id !== id) throw error('요청 번호를 저장하지 못했습니다.');
+      }
+      GM_setValue(recentPrefix+scope, { key, id });
+      const route = '/api/jobs/' + id;
+      const read = async () => {
+        let job;
+        try { job = await request(route); }
+        catch (failure) {
+          if (failure.diagnostic?.httpStatus === 404) {
+            throw error('Termux에서 보관한 요청을 찾지 못했습니다. 관리 화면에서 기존 작업을 확인해 주세요.');
+          }
+          throw failure;
+        }
+        return job;
+      };
+      const receive = async () => {
+        let job;
+        if (fresh) {
+          try { job = await request('/api/jobs', { ...payload, request_id:id }); }
+          catch (failure) {
+            const http = failure.diagnostic?.httpStatus;
+            if (failure.code === 'WISH_USER_ABORT' || [400,401,403,409,413].includes(http)) throw failure;
+          }
+        }
+        while (true) {
+          checkTarget();
+          if (!job) job = await read();
+          checkTarget();
+          if (job.request_id !== id) throw error('Termux가 다른 요청의 응답을 반환했습니다.');
+          if (job.status === 'completed') {
+            if (typeof job.text !== 'string' || !job.text.trim()) throw error('ChatGPT 응답 본문이 비어 있습니다.', 'AI_EMPTY');
+            return { text:job.text, object:'response', usage:job.usage, status:'completed' };
+          }
+          if (job.status === 'error' || job.status === 'blocked_budget') {
+            const hint = job.status === 'blocked_budget' ? 'Termux 관리 화면에서 기존 작업을 재개할 수 있습니다.' :
+              'Termux 관리 화면에서 실패 원인을 확인해 주세요.';
+            throw error([WLOG.clean(String(job.message || '')),hint].filter(Boolean).join(' '),
+              job.error_code === 'NOT_COMPLETED' ? 'AI_INCOMPLETE' : 'TERMUX_JOB');
+          }
+          if (job.status !== 'queued' && job.status !== 'running') throw error('Termux 작업 상태를 확인할 수 없습니다.');
+          await new Promise(resolve => setTimeout(resolve, Math.min(1200, Math.max(0, deadline-Date.now()))));
+          job = null;
+        }
+      };
+      const raw = await (fresh ? WishUsage.track(cfg, options, receive) : receive());
+      return { text:raw.text, raw, ...(options.responseJsonSchema ? { structuredOutputFallback:true } : {}) };
+    }
+
+    async function retryLast() {
+      const entry = connection();
+      if (!entry) throw error('저장된 Termux 연결 주소가 필요합니다.');
+      const key = recentPrefix + await room(entry);
+      const last = GM_getValue(key, null);
+      if (!/^WISH_RP_termux_request_v1:[a-f0-9]{64}$/.test(last?.key || '') ||
+          !/^[A-Za-z0-9_-]{16,100}$/.test(last?.id || '') || GM_getValue(last.key,null)?.id !== last.id) {
+        throw error('이 방에 다시 시도할 최근 Termux 요청이 없습니다.');
+      }
+      let job;
+      try { job = await api(entry, '/api/jobs/' + last.id); }
+      catch (failure) { if (failure.diagnostic?.httpStatus !== 404) throw failure; }
+      if (job && (job.request_id !== last.id || job.status !== 'error')) {
+        throw error('실패한 작업만 새로 시도할 수 있습니다. 대기 작업이나 호출 한도에 걸린 작업은 Termux 관리 화면에서 확인해 주세요.');
+      }
+      if (!window.confirm('Termux에서 최근 요청의 성공을 확인하지 못했습니다. 같은 작업을 다시 실행하면 새 ChatGPT 호출이 발생할 수 있습니다. 다시 시도할 수 있게 준비할까요?')) return;
+      const current = GM_getValue(last.key,null);
+      if (current?.id !== last.id || current.ready) throw error('다른 탭에서 요청 정보가 바뀌었습니다.');
+      GM_setValue(last.key, { id:crypto.randomUUID(), ready:true });
+      GM_setValue(key,null);
+      notify('준비했습니다. 이 방에서 작업을 다시 실행해 주세요.', 'success');
+    }
+
+    return { parseConnection, connection, saveConnection, models, run, retryLast };
+  })();
+
+  async function loadTermuxSheetModels(d, replace = false) {
+    if (!d || d.termuxBusy) return;
+    d.termuxError = '';
+    d.termuxBusy = true;
+    try {
+      let entry = WishTermux.connection();
+      if (!entry || replace) {
+        const entered = window.prompt('Termux 관리 화면에서 ‘확장 프로그램용 연결 주소 복사’를 눌러 복사한 주소 전체를 붙여 넣으세요.');
+        if (entered === null) return;
+        entry = await WishTermux.parseConnection(entered);
+      }
+      const list = await WishTermux.models(entry);
+      if (!WUI.ui.dlg(d.id) || d.leaving || d.draft.provider !== 'chatgpt-termux') return;
+      WishTermux.saveConnection(entry);
+      d.termuxModels = list;
+      if (d.draft.txId !== entry.id || !list.some(([slug]) => slug === d.draft.txModel)) d.draft.txModel = '';
+      d.draft.txId = entry.id;
+      d.draft.test = '';
+    } catch (failure) { d.termuxError = failure.message; }
+    finally { d.termuxBusy = false; WUI.paint(); }
   }
 
   // ---- OpenAI Responses API ----
@@ -4068,7 +4505,7 @@ const WLOG=(()=>{
     if(cfg.provider==='anthropic'&&(longThinking||!ownWait))options.timeoutMs=Math.max(options.timeoutMs,anthropicMaxTokens(cfg,options)*AI_ANTHROPIC_MS_PER_OUTPUT_TOKEN+60000);
     // OpenAI's output limit includes reasoning; retain caller deadlines for quick selection/test requests.
     if(cfg.provider==='openai'&&(!ownWait||!['none','low'].includes(cfg.openAiReasoningEffort)))options.timeoutMs=Math.max(options.timeoutMs,openAiMaxTokens(cfg,options)*10+60000);
-    if (cfg.provider==='chatgpt' && !['select','test'].includes(options.taskKind)) {
+    if (['chatgpt','chatgpt-termux'].includes(cfg.provider) && !['select','test'].includes(options.taskKind)) {
       options.timeoutMs = Math.max(options.timeoutMs, 900000);
     }
     const label=options.operationLabel||WLOG.current()?.operation||'보조 AI 요청';
@@ -4086,6 +4523,7 @@ const WLOG=(()=>{
     if (!isAiProviderReady(cfg)) throw WLOG.tag(new Error(`${getAiProviderLabel(cfg.provider)} 연결 정보가 비어 있습니다.`),'AI_NO_CONFIG');
     const invoke=async()=>{
     if (cfg.provider === 'chatgpt') return await callChatGpt(cfg, systemPrompt, userPrompt, options);
+    if (cfg.provider === 'chatgpt-termux') return await WishTermux.run(cfg, systemPrompt, userPrompt, options);
     if (cfg.provider === 'openai') return await callOpenAi(cfg, systemPrompt, userPrompt, options);
     if (cfg.provider === 'anthropic') return await callAnthropicAi(cfg, systemPrompt, userPrompt, options);
     if (cfg.provider === 'deepseek') return await callDeepSeekAi(cfg, systemPrompt, userPrompt, options);
@@ -4105,8 +4543,8 @@ const WLOG=(()=>{
     // shape does not apply: noAutoRetry comes first, and while rescuedKind stands the resend would be the very same request).
     // A18: a failure that has an HTTP status or hit a wait limit keeps how long it waited (aiWaitMs, read by U3's heldLong); the
     // failure record keeps its own elapsedMs, as before.
-    const result=await withAiTimeout(AiAbort.race(invoke()),options.timeoutMs,options.operationLabel||'보조 AI 요청').catch(e=>{if(e?.code==='AI_TIMEOUT'||e?.diagnostic?.httpStatus)e.aiWaitMs=Date.now()-started;if((carbonRequest||deepSeekThinking||cfg.provider==='firebase'||options.taskKind==='rescue'&&cfg.provider==='deepseek'&&cfg.deepSeekThinking)&&e?.code==='AI_TIMEOUT')e.noAutoRetry=true;if(cfg.provider==='anthropic'&&anthropicNoAutoRetry(e))e.noAutoRetry=true;if((cfg.provider==='openai'&&openAiNoAutoRetry(e))||cfg.provider==='chatgpt')e.noAutoRetry=true;throw e;});
-    return { ...result, text:cleanAiGeneratedText(result.text),diagnostic:{provider:cfg.provider,model:getAiSelectedModel(cfg),finishReason:String(result.raw?.candidates?.[0]?.finishReason||result.raw?.choices?.[0]?.finish_reason||result.raw?.stop_reason||(['openai','chatgpt'].includes(cfg.provider)?result.raw?.incomplete_details?.reason||result.raw?.status:'')||'')} };
+    const result=await withAiTimeout(AiAbort.race(invoke()),options.timeoutMs,options.operationLabel||'보조 AI 요청').catch(e=>{if(e?.code==='AI_TIMEOUT'||e?.diagnostic?.httpStatus)e.aiWaitMs=Date.now()-started;if((carbonRequest||deepSeekThinking||cfg.provider==='firebase'||options.taskKind==='rescue'&&cfg.provider==='deepseek'&&cfg.deepSeekThinking)&&e?.code==='AI_TIMEOUT')e.noAutoRetry=true;if(cfg.provider==='anthropic'&&anthropicNoAutoRetry(e))e.noAutoRetry=true;if((cfg.provider==='openai'&&openAiNoAutoRetry(e))||['chatgpt','chatgpt-termux'].includes(cfg.provider))e.noAutoRetry=true;throw e;});
+    return { ...result, text:cleanAiGeneratedText(result.text),diagnostic:{provider:cfg.provider,model:getAiSelectedModel(cfg),finishReason:String(result.raw?.candidates?.[0]?.finishReason||result.raw?.choices?.[0]?.finish_reason||result.raw?.stop_reason||(['openai','chatgpt','chatgpt-termux'].includes(cfg.provider)?result.raw?.incomplete_details?.reason||result.raw?.status:'')||'')} };
     }finally{timers.forEach(clearTimeout);details.elapsedMs=Date.now()-started;}
     },details);
   }
@@ -4882,6 +5320,8 @@ const ExternalReplay=(()=>{
       deepSeekThinking: backdrop.querySelector('#rpcm-ai-deepseek-thinking')?.value !== '0',
       anthropicApiKey: typedAnthropic || saved.anthropicApiKey,
       anthropicModel: backdrop.querySelector('#rpcm-ai-anthropic-model')?.value || saved.anthropicModel,
+      termuxModel: backdrop.querySelector('#rpcm-ai-termux-model')?.value ?? saved.termuxModel,
+      termuxConnectionId: backdrop.querySelector('#rpcm-ai-termux-id')?.value ?? saved.termuxConnectionId,
       chatGptModel: backdrop.querySelector('#rpcm-ai-chatgpt-model')?.value ?? saved.chatGptModel,
       chatGptAccount: backdrop.querySelector('#rpcm-ai-chatgpt-account')?.value ?? saved.chatGptAccount,
       openAiApiKey: typedOpenAi || saved.openAiApiKey,
@@ -4897,8 +5337,8 @@ const ExternalReplay=(()=>{
   }
 
   // Non-secret fields of the AI sheet; secret fields always open empty.
-  function aiSettingsDraft(s){return {provider:s.provider,firebase:s.firebaseConfig,vxLoc:s.vertexLocation,dsBase:s.deepSeekBaseUrl,model:s.model,thinking:s.geminiThinkingLevel,dsModel:s.deepSeekModel,dsThinking:s.deepSeekThinking?'1':'0',dsCustom:s.deepSeekCustomModel,anModel:s.anthropicModel,oaModel:s.openAiModel,oaThinking:s.openAiReasoningEffort,cgModel:s.chatGptModel,cgAccount:s.chatGptAccount};}
-  function openAiSettingsDialog(options={}){const s=loadAiSettings();return WUI.openSheet('ai',{saved:s,providers:[['ai-studio','AI Studio'],['firebase','Firebase'],['vertex','Vertex (JSON 키)'],['deepseek','DeepSeek'],['anthropic','Claude'],['openai','OpenAI API'],['chatgpt','ChatGPT 구독 (API 키 없이)'],['manual','외부 AI 복붙 (API 없이)']],models:{'ai-studio':AI_GEMINI_MODELS.map(x=>[x,x]),firebase:AI_GEMINI_MODELS.map(x=>[x,x]),vertex:AI_GEMINI_MODELS.map(x=>[x,x]),deepseek:AI_DEEPSEEK_MODELS.map(x=>[x.id,x.label]),anthropic:AI_ANTHROPIC_MODELS.map(x=>[x.id,x.label]),openai:AI_OPENAI_MODELS.map(x=>[x.id,x.label])},showCustom:true,draft:{...aiSettingsDraft(s),key:'',fbAppCheck:'',vx:'',dsKey:'',anKey:'',oaKey:'',test:''}});}
+  function aiSettingsDraft(s){return {provider:s.provider,firebase:s.firebaseConfig,vxLoc:s.vertexLocation,dsBase:s.deepSeekBaseUrl,model:s.model,thinking:s.geminiThinkingLevel,dsModel:s.deepSeekModel,dsThinking:s.deepSeekThinking?'1':'0',dsCustom:s.deepSeekCustomModel,anModel:s.anthropicModel,oaModel:s.openAiModel,oaThinking:s.openAiReasoningEffort,cgModel:s.chatGptModel,cgAccount:s.chatGptAccount,txModel:s.termuxModel,txId:s.termuxConnectionId};}
+  function openAiSettingsDialog(options={}){const s=loadAiSettings();return WUI.openSheet('ai',{saved:s,providers:[['ai-studio','AI Studio'],['firebase','Firebase'],['vertex','Vertex (JSON 키)'],['deepseek','DeepSeek'],['anthropic','Claude'],['openai','OpenAI API'],['chatgpt','ChatGPT 구독 (API 키 없이)'],['chatgpt-termux','ChatGPT 구독 (Termux)'],['manual','외부 AI 복붙 (API 없이)']],models:{'ai-studio':AI_GEMINI_MODELS.map(x=>[x,x]),firebase:AI_GEMINI_MODELS.map(x=>[x,x]),vertex:AI_GEMINI_MODELS.map(x=>[x,x]),deepseek:AI_DEEPSEEK_MODELS.map(x=>[x.id,x.label]),anthropic:AI_ANTHROPIC_MODELS.map(x=>[x.id,x.label]),openai:AI_OPENAI_MODELS.map(x=>[x.id,x.label])},showCustom:true,draft:{...aiSettingsDraft(s),key:'',fbAppCheck:'',vx:'',dsKey:'',anKey:'',oaKey:'',test:''}});}
 
   // ---------------------------------------------------------------------------
   // committed turn 기준 자동 장기기억
@@ -15173,7 +15613,7 @@ function formatLocalRecordTime(value){
   const semanticEmbedHolds=new Map();
   let semanticIndexTimer=0;
   function semanticKeyFingerprint(cfg=loadAiSettings()){return aiHashTiny('embed:'+String(cfg.apiKey||''));}
-  function semanticEmbedConnection(cfg=loadAiSettings()){return !isManualAiProvider(cfg)&&cfg.provider!=='chatgpt'&&!!String(cfg.apiKey||'').trim();}
+  function semanticEmbedConnection(cfg=loadAiSettings()){return !isManualAiProvider(cfg)&&!['chatgpt','chatgpt-termux'].includes(cfg.provider)&&!!String(cfg.apiKey||'').trim();}
   function semanticEmbeddingReady(room,cfg=loadAiSettings()){return !!room&&room.loreConfig?.semanticEnabled!==false&&semanticEmbedConnection(cfg);}
   function semanticEmbedWaitMs(cfg=loadAiSettings()){const hold=semanticEmbedHolds.get(semanticKeyFingerprint(cfg));return hold?Math.max(0,hold.until-Date.now()):0;}
   function semanticEmbedHold(error,cfg=loadAiSettings()){
@@ -16636,7 +17076,7 @@ function loreEntrySourceHashCached(entry) { const text = loreEntrySourceText(ent
   async function geminiEmbedTexts(texts, room, taskType = 'RETRIEVAL_DOCUMENT', timeout = 120000) {
     const cfg = loadAiSettings();
     if (isManualAiProvider(cfg)) throw new Error('외부 AI 복붙 모드에서는 에리 의미검색(임베딩)을 쓰지 않습니다.');
-    if (cfg.provider === 'chatgpt') throw new Error('ChatGPT 구독 연결에서는 Gemini 의미검색을 사용하지 않습니다.');
+    if (['chatgpt','chatgpt-termux'].includes(cfg.provider)) throw new Error('ChatGPT 구독 연결에서는 Gemini 의미검색을 사용하지 않습니다.');
     if (!cfg.apiKey) throw new Error('의미 검색에는 AI 설정의 Gemini API Key가 필요합니다. DeepSeek/Firebase/Vertex를 쓰는 경우에도 임베딩용 Key만 추가해 주세요.');
     const list = (texts || []).map(x => String(x || '').trim()).filter(Boolean);
     if (!list.length) return [];
@@ -17499,7 +17939,7 @@ function loreEntrySourceHashCached(entry) { const text = loreEntrySourceText(ent
       return {...job,status:'ready',message:'남은 구간을 균등 배분했습니다.',segments:[...done,...chunks(job.rows.slice(start),count,start)].map((s,i)=>({...s,index:i+1}))};
     }
     async function digest(value){return sha256Hex(new TextEncoder().encode(JSON.stringify(value)));}
-    const resultSettings=s=>({provider:s.provider,model:getAiSelectedModel(s),endpoint:s.provider==='deepseek'?s.deepSeekBaseUrl:s.provider==='firebase'?[s.firebaseLocation,s.firebaseSdkVersion]:s.provider==='vertex'?[s.vertexLocation]:s.provider==='chatgpt'?s.chatGptAccount:'',temperature:s.temperature,geminiThinkingLevel:s.geminiThinkingLevel,deepSeekThinking:s.deepSeekThinking,...(s.provider==='openai'?{openAiReasoningEffort:s.openAiReasoningEffort}:{}),apiEconomy:s.apiEconomy});
+    const resultSettings=s=>({provider:s.provider,model:getAiSelectedModel(s),endpoint:s.provider==='deepseek'?s.deepSeekBaseUrl:s.provider==='firebase'?[s.firebaseLocation,s.firebaseSdkVersion]:s.provider==='vertex'?[s.vertexLocation]:s.provider==='chatgpt'?s.chatGptAccount:s.provider==='chatgpt-termux'?s.termuxConnectionId:'',temperature:s.temperature,geminiThinkingLevel:s.geminiThinkingLevel,deepSeekThinking:s.deepSeekThinking,...(s.provider==='openai'?{openAiReasoningEffort:s.openAiReasoningEffort}:{}),apiEconomy:s.apiEconomy});
     function basis(r,c,ps,packStamp=lorePackStorageFingerprint,tl=false){
       return JSON.stringify({room:{chatId:r.chatId,epoch:r._epoch,slots:r.slots,unified:r.unified,autoMemory:r.autoMemory,loreAutomation:r.loreAutomation&&{...r.loreAutomation,apiHeldProtected:undefined,apiHeldResolved:undefined},
         speech:r.speechRelations,relationships:r.relationships,relationshipBaseline:r.relationshipBaseline,active:r.activeLorePackIds,
@@ -23892,7 +24332,15 @@ diff:`<div class="m3-shell">
     /* props: { providers:[[v,l]], models:{provider:[[v,l]]}, saved, draft:{provider,key,firebase,fbAppCheck,vx,vxLoc,dsKey,dsBase,model,thinking,dsModel,dsThinking,dsCustom,anKey,anModel,oaKey,oaModel,oaThinking,maxMsg,temp,autoMem,memMin,memMax,test} } */
     ai(d) {
       const a = d.draft, ds = a.provider === 'deepseek', an = a.provider === 'anthropic', oa = a.provider === 'openai', models = [...((d.models || {})[a.provider] || [])];
-      const manual = a.provider === 'manual', cg = a.provider === 'chatgpt', sv = d.saved || {};
+      const manual = a.provider === 'manual', cg = a.provider === 'chatgpt', tx = a.provider === 'chatgpt-termux', sv = d.saved || {};
+      const txEntry = tx ? WishTermux.connection() : null;
+      const txLinked = txEntry && txEntry.id === a.txId;
+      const txModels = d.termuxModels || (txLinked && a.txModel ? [[a.txModel, a.txModel]] : []);
+      const txPanel = tx ? `<p class="m3-muted">Android Termux에서 공통 연결 서버를 실행하고 관리 화면에서 ChatGPT에 로그인하세요. [확장 프로그램용 연결 주소 복사]로 받은 주소를 여기에 넣으세요.</p>
+        <div class="m3-actions">${btn('Termux 설치 ZIP 받기','termuxDownload',{arg:d.id,cls:'mini',icon:'down'})}
+        ${btn(txEntry ? '연결 주소 변경' : '연결 주소 입력 및 모델 불러오기','termuxPair',{arg:d.id,dis:d.termuxBusy})}
+        ${txEntry ? btn('모델 목록 새로고침','termuxModels',{arg:d.id,dis:d.termuxBusy}) + btn('최근 실패 다시 시도 준비','termuxRetry',{arg:d.id,cls:'mini'}) : ''}</div>
+        <p class="m3-muted" aria-live="polite">${d.termuxBusy ? '모델 목록을 불러오는 중…' : d.termuxError ? esc(d.termuxError) : d.termuxModels?.length === 0 ? '이 계정에서 선택할 수 있는 모델이 없습니다.' : txLinked ? esc(txEntry.base) : ''}</p>` : '';
       const paired = cg && !!chatGptPairingCode();
       const cgModels = d.chatGptModels || (a.cgModel ? [[a.cgModel, a.cgModel]] : []);
       const cgPanel = cg ? `<p class="m3-muted">Node.js 22 이상이 설치된 같은 기기에서 연결 프로그램을 실행하세요. 터미널에 <code>node wish-chatgpt.mjs</code>를 실행하고 <code>login</code>으로 로그인한 뒤 <code>pair</code>로 연결 코드를 확인하세요.</p>
@@ -23904,19 +24352,21 @@ diff:`<div class="m3-shell">
       const firebasePanel = field('Firebase Config', ta(D(d, 'firebase'), a.firebase, 'const firebaseConfig = { apiKey:"…", projectId:"…", appId:"…" };', '100')) + field('App Check 디버그 토큰', secretInp(D(d, 'fbAppCheck'), a.fbAppCheck || '', sv.firebaseAppCheckDebugToken ? '저장됨 · 새 토큰을 넣으면 교체' : '예: 123a4567-b89c-12d3-e456-789012345678'), '2026년 11월 2일부터 Firebase AI Logic은 App Check가 필수입니다. Firebase 콘솔 > App Check > 앱 메뉴(⋮) > 디버그 토큰 관리 > 토큰 생성 후 붙여 넣고, App Check의 Firebase AI Logic을 적용(Enforce)으로 바꾸세요.');
       const vertexPanel = field('서비스 계정 JSON', ta(D(d, 'vx'), a.vx || '', sv.vertexServiceAccount ? '저장됨 · 새 JSON을 붙여 넣으면 교체' : '{ "type": "service_account", "project_id": "…", "private_key": "…", "client_email": "…" }', '100'), 'Google Cloud 콘솔 > IAM 및 관리자 > 서비스 계정 > 키 > JSON으로 받은 파일 내용 전체를 붙여 넣으세요.') + field('Vertex 위치', inp(D(d, 'vxLoc'), a.vxLoc || '', 'global'), 'global 권장 · 지역을 쓰려면 us-central1 · asia-northeast3처럼 입력합니다. 3.6~3.8 Flash는 항상 global로 보냅니다.');
       const manualPanel = manual ? `<div class="m3-panel" data-key="manual-ai-intro"><b>API 키 없이 외부 AI로 진행합니다</b><p class="m3-muted">확인 탭의 [함께 정리]를 누르면 요청문이 TXT 파일 하나로 저장됩니다. ChatGPT·Gemini·Claude 같은 외부 AI 새 대화에 파일로 첨부해 보내고, 답을 복사한 뒤 [답 붙여넣기]를 누르면 API로 받을 때와 같은 검사를 거쳐 기존 기억에 합칩니다. 마지막 정리 이후의 새 대화만 보냅니다.</p><ul class="m3-muted"><li>답을 기다리는 동안 패널을 닫거나 새로고침하고, RP를 계속 진행해도 됩니다.</li><li>자동 정리는 차례가 되면 알림만 드립니다.</li><li>API를 쓰는 버튼·옵션(묶음 정리·다시 시도·텍스트 → 자료·API 전체 재구축·AI 재검토·API 사용량 절약·연결 테스트)은 회색으로 잠기고 [함께 정리]만 씁니다. 전체 재구축은 자료 관리의 [외부 AI로 재구축]을 쓰세요.</li><li>주입 후보는 최근·키워드 검색으로 고르며 에리 의미검색(임베딩)도 쓰지 않습니다.</li><li>저장된 API 키는 그대로 두므로 언제든 API 방식으로 돌아갈 수 있습니다.</li></ul><div class="m3-actions">${btn('복붙 안내 지침 편집', 'promptGuides', { arg: 'manualRelay', cls: 'mini', icon: 'doc' })}</div></div>` : '';
-      if(!ds&&!an&&!oa&&!cg&&a.model&&!models.some(([id])=>id===a.model))models.unshift([a.model,a.model+' · 기존 설정']);
+      if(!ds&&!an&&!oa&&!cg&&!tx&&a.model&&!models.some(([id])=>id===a.model))models.unshift([a.model,a.model+' · 기존 설정']);
       return sheet(d, { title: '보조 AI 연결', desc: '인지 · 기억 갱신 · 날짜로그 정리 · 자료집 · 전체 재구축이 같은 연결을 씁니다', body: `
-      <section class="m3-grp"><div class="m3-gt">${ic('key')}연결</div>${field('AI 서비스', selc(D(d, 'provider'), a.provider, d.providers || [['ai-studio', 'Google AI Studio'], ['firebase', 'Firebase AI Logic'], ['vertex', 'Vertex AI (JSON 키)'], ['deepseek', 'DeepSeek API'], ['anthropic', 'Claude'], ['openai', 'OpenAI API'], ['chatgpt', 'ChatGPT 구독 (API 키 없이)'], ['manual', '외부 AI 복붙 (API 없이)']]))}
-      ${manual ? manualPanel : cg ? cgPanel : a.provider === 'firebase' ? firebasePanel : a.provider === 'vertex' ? vertexPanel : ds ? field('DeepSeek API Key', secretInp(D(d, 'dsKey'), a.dsKey || '', sv.deepSeekApiKey ? '저장됨 · 새 키를 넣으면 교체' : '키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.') + field('Base URL', inp(D(d, 'dsBase'), a.dsBase || '', '', 'text', NO_FILL + ' inputmode="url"')) : an ? field('Claude API Key', secretInp(D(d, 'anKey'), a.anKey || '', sv.anthropicApiKey ? '저장됨 · 새 키를 넣으면 교체' : 'sk-ant-로 시작하는 키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.') : oa ? field('OpenAI API Key', secretInp(D(d, 'oaKey'), a.oaKey || '', sv.openAiApiKey ? '저장됨 · 새 키를 넣으면 교체' : 'OpenAI API 키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.') : field('Gemini API Key', secretInp(D(d, 'key'), a.key || '', sv.apiKey ? '저장됨 · 새 키를 넣으면 교체' : 'AIza로 시작하는 키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.')}</section>
+      <section class="m3-grp"><div class="m3-gt">${ic('key')}연결</div>${field('AI 서비스', selc(D(d, 'provider'), a.provider, d.providers || [['ai-studio', 'Google AI Studio'], ['firebase', 'Firebase AI Logic'], ['vertex', 'Vertex AI (JSON 키)'], ['deepseek', 'DeepSeek API'], ['anthropic', 'Claude'], ['openai', 'OpenAI API'], ['chatgpt', 'ChatGPT 구독 (API 키 없이)'], ['chatgpt-termux', 'ChatGPT 구독 (Termux)'], ['manual', '외부 AI 복붙 (API 없이)']]))}
+      ${manual ? manualPanel : cg ? cgPanel : tx ? txPanel : a.provider === 'firebase' ? firebasePanel : a.provider === 'vertex' ? vertexPanel : ds ? field('DeepSeek API Key', secretInp(D(d, 'dsKey'), a.dsKey || '', sv.deepSeekApiKey ? '저장됨 · 새 키를 넣으면 교체' : '키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.') + field('Base URL', inp(D(d, 'dsBase'), a.dsBase || '', '', 'text', NO_FILL + ' inputmode="url"')) : an ? field('Claude API Key', secretInp(D(d, 'anKey'), a.anKey || '', sv.anthropicApiKey ? '저장됨 · 새 키를 넣으면 교체' : 'sk-ant-로 시작하는 키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.') : oa ? field('OpenAI API Key', secretInp(D(d, 'oaKey'), a.oaKey || '', sv.openAiApiKey ? '저장됨 · 새 키를 넣으면 교체' : 'OpenAI API 키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.') : field('Gemini API Key', secretInp(D(d, 'key'), a.key || '', sv.apiKey ? '저장됨 · 새 키를 넣으면 교체' : 'AIza로 시작하는 키를 붙여 넣으세요'), '이 브라우저에만 보관하고 백업에는 넣지 않습니다.')}</section>
       ${manual ? '<div hidden>' : ''}<section class="m3-grp"><div class="m3-gt">${ic('spark')}모델 · 생성</div>
-      ${cg ? field('ChatGPT 모델', selc(D(d, 'cgModel'), a.cgModel,
+      ${tx ? field('ChatGPT 모델', selc(D(d, 'txModel'), a.txModel,
+        [['', txModels.length ? '모델을 선택하세요' : '모델 목록을 불러오세요'], ...txModels], '',
+        !txModels.length || d.termuxBusy ? ' disabled' : '')) : cg ? field('ChatGPT 모델', selc(D(d, 'cgModel'), a.cgModel,
         [['', cgModels.length ? '모델을 선택하세요' : '모델 목록을 불러오세요'], ...cgModels], '',
         !cgModels.length || d.chatGptBusy ? ' disabled' : ''),
         '현재 ChatGPT 계정에서 제공하는 모델 목록입니다.') : ds ? `<div class="m3-grid2">${field('DeepSeek 모델', selc(D(d, 'dsModel'), a.dsModel, models.length ? models : [[a.dsModel, a.dsModel]]))}${field('기억 추출·재구축 추론', selc(D(d, 'dsThinking'), a.dsThinking, [['1', '켜기'], ['0', '끄기']]))}</div>${d.showCustom ? field('커스텀 모델 ID · 서드파티 전용', inp(D(d, 'dsCustom'), a.dsCustom || '', '', 'text', NO_FILL)) : ''}` : `<div class="m3-grid2">${field('모델', selc(D(d, oa ? 'oaModel' : an ? 'anModel' : 'model'), oa ? normalizeOpenAiModel(a.oaModel) : an ? a.anModel : a.model, models.length ? models : [[a.model, a.model]]))}${field('기억 추출·재구축 추론 강도', selc(D(d, oa ? 'oaThinking' : 'thinking'), oa ? normalizeOpenAiReasoningEffort(a.oaThinking,a.oaModel) : a.thinking, oa ? [...(normalizeOpenAiModel(a.oaModel)==='gpt-6-luna'?[['none','끄기']]:[]),['low','낮음'],['medium','보통'],['high','높음']] : d.thinkingOptions || [['low', '낮음'], ['medium', '보통'], ['high', '높음'], ...(!an&&['gemini-4-neon','gemini-4-hydrogen'].includes(a.model)?[['xhigh', '매우 높음']]:[]) ]))}</div>`}
       </section>
-      ${cg ? '<p class="m3-muted">기억 정리와 재구축은 ChatGPT Work·Codex 할당량을 사용합니다. Gemini 임베딩 의미검색은 이 연결에서 꺼집니다.</p>' : `<p class="m3-muted">추출·재구축·자료 변환은 선택한 설정을 사용합니다. 후보 선별·색인·연결 테스트는 낮음으로 실행합니다. DeepSeek 추론 OFF는 유지하며, 사용자 지정 서버에서는 해당 보조 작업의 추론을 끕니다. 임베딩 의미검색은 별도입니다.</p>`}${manual ? '</div>' : ''}
-      <div class="m3-status ${a.test === 'ok' ? 'm3-ok' : a.test === 'busy' ? 'm3-busy' : a.test === 'err' ? 'm3-err' : ''}" aria-live="polite">${ic(manual || a.test === 'ok' ? 'check' : 'alert')}<span>${manual ? '외부 AI 복붙은 연결 테스트가 없습니다 · 저장하면 바로 사용합니다.' : a.test === 'busy' ? `연결 테스트 중${dots}` : a.test === 'ok' ? '연결 성공 · 저장을 눌러야 유지됩니다' : a.test === 'err' ? esc(a.testMsg || '연결 실패') : cg ? '연결 테스트는 ChatGPT 할당량을 사용합니다.' : '연결 테스트는 소량의 API를 사용합니다.'}</span></div>`,
-        foot: `${btn(cg ? '브라우저 연결 삭제' : '인증 삭제', 'aiClear', { arg: d.id, cls: 'danger mini', dis: manual || cg && (!paired || d.chatGptBusy) })}${SP}${btn('연결 테스트', 'aiTest', { arg: d.id, dis: manual || a.test === 'busy' || cg && (!a.cgModel || !paired || d.chatGptBusy) })}${saveBtn(d, '저장', 'aiSave')}` });
+      ${(cg || tx) ? '<p class="m3-muted">기억 정리와 재구축은 ChatGPT Work·Codex 할당량을 사용합니다. Gemini 임베딩 의미검색은 이 연결에서 꺼집니다.</p>' : `<p class="m3-muted">추출·재구축·자료 변환은 선택한 설정을 사용합니다. 후보 선별·색인·연결 테스트는 낮음으로 실행합니다. DeepSeek 추론 OFF는 유지하며, 사용자 지정 서버에서는 해당 보조 작업의 추론을 끕니다. 임베딩 의미검색은 별도입니다.</p>`}${manual ? '</div>' : ''}
+      <div class="m3-status ${a.test === 'ok' ? 'm3-ok' : a.test === 'busy' ? 'm3-busy' : a.test === 'err' ? 'm3-err' : ''}" aria-live="polite">${ic(manual || a.test === 'ok' ? 'check' : 'alert')}<span>${manual ? '외부 AI 복붙은 연결 테스트가 없습니다 · 저장하면 바로 사용합니다.' : a.test === 'busy' ? `연결 테스트 중${dots}` : a.test === 'ok' ? '연결 성공 · 저장을 눌러야 유지됩니다' : a.test === 'err' ? esc(a.testMsg || '연결 실패') : tx ? '연결 테스트는 로그인 상태와 모델 목록을 확인합니다.' : cg ? '연결 테스트는 ChatGPT 할당량을 사용합니다.' : '연결 테스트는 소량의 API를 사용합니다.'}</span></div>`,
+        foot: `${btn(cg || tx ? '브라우저 연결 삭제' : '인증 삭제', 'aiClear', { arg: d.id, cls: 'danger mini', dis: manual || cg && (!paired || d.chatGptBusy) || tx && (!txEntry || d.termuxBusy) })}${SP}${btn('연결 테스트', 'aiTest', { arg: d.id, dis: manual || a.test === 'busy' || cg && (!a.cgModel || !paired || d.chatGptBusy) || tx && (!a.txModel || !txLinked || d.termuxBusy) })}${saveBtn(d, '저장', 'aiSave')}` });
     },
     manualAi(d) {
       const a = d.draft, chars = String(d.request || '').length, ready = !!String(a.answer || '').trim();
@@ -24427,7 +24877,7 @@ ${open ? `<div class="wp-err-body"><div class="wp-err-row"><span>원인</span><p
     eDel: id => { const d = findDlg(id); if (!d) return; ask('정말 지울까요?', d.delMsg || '지운 항목은 되돌릴 수 없습니다.', '삭제', async () => { if (typeof AD.remove !== 'function') { toast('삭제 연결이 없습니다: ' + d.type, 'warn'); return; } const r = await AD.remove(d, ui); if (r !== false) closeSheet(d, true); }); }
   };
   async function run(act, arg, el, trusted = false) {
-    if (['chatGptModels','chatGptPair','chatGptDownload'].includes(act) && !trusted) return;
+    if (['chatGptModels','chatGptPair','chatGptDownload','termuxPair','termuxModels','termuxDownload','termuxRetry'].includes(act) && !trusted) return;
     try {
       if (BUILTIN[act]) { const r = BUILTIN[act](arg, el); if (r && r.then) { paint(); await r; } }
       else if (AD.act && typeof AD.act[act] === 'function') { const r = AD.act[act](arg, ui, el); if (r && r.then) { paint(); await r; } }
@@ -25122,9 +25572,10 @@ function WUIAIConfig(d){const fresh=loadAiSettings(),opened=aiSettingsDraft(d.sa
 // Fields left as they were when the sheet opened follow the latest saved settings, so a stale sheet (opened twice, or in another tab) cannot put old values back.
 const typed=['key','dsKey','vx','fbAppCheck','anKey','oaKey'].some(k=>String(x[k]||'').trim());
 const choosingChatGpt=x.provider==='chatgpt'&&(d.chatGptModels||x.cgModel!==opened.cgModel);
+const choosingTermux=x.provider==='chatgpt-termux'&&(d.termuxModels||x.txModel!==opened.txModel);
 // A key typed here belongs to the provider (and DeepSeek address) this sheet shows.
-for(const k of Object.keys(opened))if(x[k]===opened[k]&&!((typed||choosingChatGpt)&&k==='provider')&&!(choosingChatGpt&&['cgModel','cgAccount'].includes(k))&&!(k==='dsBase'&&String(x.dsKey||'').trim()))x[k]=latest[k];
-const fields={provider:x.provider,key:x.key,'firebase-config':x.firebase,'firebase-appcheck':x.fbAppCheck,'vertex-sa':x.vx,'vertex-location':x.vxLoc,'deepseek-key':x.dsKey,'deepseek-base':x.dsBase,model:x.model,'gemini-thinking':x.thinking,'deepseek-model':x.dsModel,'deepseek-thinking':x.dsThinking,'deepseek-custom':x.dsCustom,'anthropic-key':x.anKey,'anthropic-model':x.anModel,'openai-key':x.oaKey,'openai-model':x.oaModel,'openai-reasoning':x.oaThinking,'chatgpt-model':x.cgModel,'chatgpt-account':x.cgAccount};return settingsFromAiDialog(WUIForm(Object.fromEntries(Object.entries(fields).map(([k,v])=>['#rpcm-ai-'+k,v]))),fresh);}
+for(const k of Object.keys(opened))if(x[k]===opened[k]&&!((typed||choosingChatGpt||choosingTermux)&&k==='provider')&&!(choosingTermux&&['txModel','txId'].includes(k))&&!(choosingChatGpt&&['cgModel','cgAccount'].includes(k))&&!(k==='dsBase'&&String(x.dsKey||'').trim()))x[k]=latest[k];
+const fields={provider:x.provider,key:x.key,'firebase-config':x.firebase,'firebase-appcheck':x.fbAppCheck,'vertex-sa':x.vx,'vertex-location':x.vxLoc,'deepseek-key':x.dsKey,'deepseek-base':x.dsBase,model:x.model,'gemini-thinking':x.thinking,'deepseek-model':x.dsModel,'deepseek-thinking':x.dsThinking,'deepseek-custom':x.dsCustom,'anthropic-key':x.anKey,'anthropic-model':x.anModel,'openai-key':x.oaKey,'openai-model':x.oaModel,'openai-reasoning':x.oaThinking,'chatgpt-model':x.cgModel,'chatgpt-account':x.cgAccount,'termux-model':x.txModel,'termux-id':x.txId};return settingsFromAiDialog(WUIForm(Object.fromEntries(Object.entries(fields).map(([k,v])=>['#rpcm-ai-'+k,v]))),fresh);}
 function WUIDateApply(d){const replacements=[];for(const b of d.blocks){if(b.isSpecialDate||b.isYearOnly)continue;const x=d.draft.dn[String(b.index)];if(!x)continue;const y=String(x.y||'').trim()?Number(x.y):null,m=Number(x.m),day=Number(x.d);if(b.isUnknown&&!y&&!m&&!day)continue;if(b.isUnknown&&y===null&&(m||day))throw Error('날짜 미상 블록은 연도까지 입력해야 합니다.');if(y!==null&&(!Number.isInteger(y)||y<1||y>999999))throw Error('연도는 1~999999로 입력해 주세요.');if(!Number.isInteger(m)||m<1||m>12||!Number.isInteger(day)||day<1||day>new Date(y||2000,m,0).getDate())throw Error('올바른 월과 일을 입력해 주세요.');if(y!==(b.year||null)||m!==b.month||day!==b.day)replacements.push({start:b.sourceStart,end:b.headingEnd,text:formatNormalizedLogHeading(b,y,m,day),block:b});}if(!replacements.length){notify('변경된 날짜가 없습니다.');return;}
  // Judged on the log as it would be saved: a block whose new heading line would equal another block's there (same key) stays as it
  // was and the rest is applied, so dates shifted together (18일→19일, 19일→20일) all go through. Blocks that already shared one
@@ -25265,7 +25716,18 @@ Object.assign(WUI_ADAPTER.act,{
  chatGptDownload:()=>downloadText(CHATGPT_HELPER_SOURCE,'wish-chatgpt.mjs','application/octet-stream'),
  chatGptModels:id=>loadChatGptSheetModels(WUI.ui.dlg(id)),
  chatGptPair:id=>loadChatGptSheetModels(WUI.ui.dlg(id),true),
- aiSave:id=>{const d=WUI.ui.dlg(id),cfg=WUIAIConfig(d);if(cfg.provider==='chatgpt'&&(d.chatGptBusy||!isAiProviderReady(cfg)))throw Error('연결 프로그램에서 로그인하고 모델 목록을 불러온 뒤 모델을 선택해 주세요.');const kept=()=>notify('저장하지 않았습니다. 입력한 내용은 창에 남아 있습니다.','info');if(!cfg.deepSeekApiKey&&loadAiSettings().deepSeekApiKey&&!confirm('DeepSeek 주소의 서버가 바뀌어 저장된 DeepSeek 키를 새 주소로 보내지 않습니다. 키 없이 저장할까요?\n취소하면 창이 그대로 남으니 키를 다시 입력해 주세요.'))return kept();const gem=normalizeAiKey(d.draft.key),ds=normalizeAiKey(d.draft.dsKey);if(gem&&((gem.match(/AIza/g)||[]).length>1||!gem.startsWith('AIza')||gem.length!==39)&&!confirm('Gemini 키는 보통 AIza로 시작하는 39자입니다. 입력한 키('+gem.length+'자)는 모양이 달라, 다른 키나 비밀번호 뒤에 이어 붙었을 수 있습니다. 그대로 저장할까요?'))return kept();if(ds&&ds.indexOf('sk-',1)>=0&&!confirm(((ds.match(/sk-/g)||[]).length>1?'DeepSeek 키 안에 sk-가 두 번 들어 있습니다':'DeepSeek 키 앞에 다른 글자가 붙어 있습니다')+'('+ds.length+'자). 다른 키나 비밀번호 뒤에 이어 붙었을 수 있습니다. 그대로 저장할까요?'))return kept();saveAiSettings(cfg);WUIRefreshSettings();d.committed=true;WUI.closeSheet(d);notify('AI/API 설정을 저장했습니다.','success');const room=state.currentRoom,u=room?.unified,stop=String(u?.lastError||''),sv=d.saved||{},newAuth=[d.draft.key,d.draft.dsKey,d.draft.vx,d.draft.fbAppCheck,d.draft.anKey,d.draft.oaKey].some(v=>String(v||'').trim())||cfg.provider!==sv.provider||cfg.firebaseConfig!==sv.firebaseConfig;if(u&&isAiProviderReady(cfg)&&(stop==='보조 AI 연결 설정이 필요합니다.'||newAuth&&/(?:Gemini(?: Interactions)?|DeepSeek|Claude|OpenAI|Vertex AI|Vertex 인증|Firebase App Check) API 오류 (?:401|403)\b|API 오류 400:.*(?:API key|API_KEY)|Firebase AI Logic 호출 실패:.*\[(?:401|403)\b|Firebase AI Logic 호출 실패:.*\[400\b.*(?:API key|API_KEY)|Vertex 인증 API 오류 400\b/i.test(stop))){u.lastError='';u.failedKind='';u.retry=null;void saveRoom(room).then(()=>{if(state.currentRoom===room){U3.invalidate(room);U3.schedule(room);}}).catch(e=>console.warn('[Wish] 키 저장 뒤 정리 재개 실패',e));}},aiTest:async id=>{const d=WUI.ui.dlg(id);d.draft.test='busy';WUI.paint();try{const cfg=WUIAIConfig(d);if(cfg.provider==='manual')throw Error('외부 AI 복붙은 연결 테스트가 필요 없습니다. 저장하면 바로 사용합니다.');if(!isAiProviderReady(cfg))throw Error('인증 정보를 입력해 주세요.');const result=await callAiProvider(cfg,'연결 테스트입니다. 다른 설명 없이 OK 두 글자만 출력하십시오.','OK라고 답하십시오.',{taskKind:'test',maxOutputTokens:512,operationLabel:'AI 연결 테스트'});d.draft.test='ok';d.draft.testMsg=getAiSelectedModel(cfg)+' · '+cleanAiGeneratedText(result.text).slice(0,50);}catch(e){d.draft.test='err';d.draft.testMsg=WLOG.inline("AI 연결 테스트",e);}},aiClear:id=>{const d=WUI.ui.dlg(id),p=normalizeAiProvider(d.draft.provider);if(p==='manual'){notify('외부 AI 복붙은 저장된 인증 정보가 없습니다.','info');return;}if(p==='chatgpt'){
+ termuxDownload:()=>downloadText(Uint8Array.from(atob(WISH_TERMUX_KIT), char => char.charCodeAt(0)), 'gpt-subscription-bridge-kit-0.1.0.zip', 'application/zip'),
+ termuxPair:id=>loadTermuxSheetModels(WUI.ui.dlg(id),true),
+ termuxModels:id=>loadTermuxSheetModels(WUI.ui.dlg(id)),
+ termuxRetry:()=>WishTermux.retryLast(),
+ aiSave:id=>{const d=WUI.ui.dlg(id),cfg=WUIAIConfig(d);if(cfg.provider==='chatgpt-termux'&&(d.termuxBusy||!isAiProviderReady(cfg)))throw Error('Termux 연결 주소를 확인하고 모델을 선택해 주세요.');if(cfg.provider==='chatgpt'&&(d.chatGptBusy||!isAiProviderReady(cfg)))throw Error('연결 프로그램에서 로그인하고 모델 목록을 불러온 뒤 모델을 선택해 주세요.');const kept=()=>notify('저장하지 않았습니다. 입력한 내용은 창에 남아 있습니다.','info');if(!cfg.deepSeekApiKey&&loadAiSettings().deepSeekApiKey&&!confirm('DeepSeek 주소의 서버가 바뀌어 저장된 DeepSeek 키를 새 주소로 보내지 않습니다. 키 없이 저장할까요?\n취소하면 창이 그대로 남으니 키를 다시 입력해 주세요.'))return kept();const gem=normalizeAiKey(d.draft.key),ds=normalizeAiKey(d.draft.dsKey);if(gem&&((gem.match(/AIza/g)||[]).length>1||!gem.startsWith('AIza')||gem.length!==39)&&!confirm('Gemini 키는 보통 AIza로 시작하는 39자입니다. 입력한 키('+gem.length+'자)는 모양이 달라, 다른 키나 비밀번호 뒤에 이어 붙었을 수 있습니다. 그대로 저장할까요?'))return kept();if(ds&&ds.indexOf('sk-',1)>=0&&!confirm(((ds.match(/sk-/g)||[]).length>1?'DeepSeek 키 안에 sk-가 두 번 들어 있습니다':'DeepSeek 키 앞에 다른 글자가 붙어 있습니다')+'('+ds.length+'자). 다른 키나 비밀번호 뒤에 이어 붙었을 수 있습니다. 그대로 저장할까요?'))return kept();saveAiSettings(cfg);WUIRefreshSettings();d.committed=true;WUI.closeSheet(d);notify('AI/API 설정을 저장했습니다.','success');const room=state.currentRoom,u=room?.unified,stop=String(u?.lastError||''),sv=d.saved||{},newAuth=[d.draft.key,d.draft.dsKey,d.draft.vx,d.draft.fbAppCheck,d.draft.anKey,d.draft.oaKey].some(v=>String(v||'').trim())||cfg.provider!==sv.provider||cfg.firebaseConfig!==sv.firebaseConfig;if(u&&isAiProviderReady(cfg)&&(stop==='보조 AI 연결 설정이 필요합니다.'||newAuth&&/(?:Gemini(?: Interactions)?|DeepSeek|Claude|OpenAI|Vertex AI|Vertex 인증|Firebase App Check) API 오류 (?:401|403)\b|API 오류 400:.*(?:API key|API_KEY)|Firebase AI Logic 호출 실패:.*\[(?:401|403)\b|Firebase AI Logic 호출 실패:.*\[400\b.*(?:API key|API_KEY)|Vertex 인증 API 오류 400\b/i.test(stop))){u.lastError='';u.failedKind='';u.retry=null;void saveRoom(room).then(()=>{if(state.currentRoom===room){U3.invalidate(room);U3.schedule(room);}}).catch(e=>console.warn('[Wish] 키 저장 뒤 정리 재개 실패',e));}},aiTest:async id=>{const d=WUI.ui.dlg(id);d.draft.test='busy';WUI.paint();try{const cfg=WUIAIConfig(d);if(cfg.provider==='manual')throw Error('외부 AI 복붙은 연결 테스트가 필요 없습니다. 저장하면 바로 사용합니다.');if(!isAiProviderReady(cfg))throw Error('인증 정보를 입력해 주세요.');if(cfg.provider==='chatgpt-termux'){
+      const list=await WishTermux.models(WishTermux.connection());
+      if(!list.some(([slug])=>slug===cfg.termuxModel))throw Error('이 계정의 모델 목록을 다시 불러와 주세요.');
+      d.draft.test='ok';return;
+    }const result=await callAiProvider(cfg,'연결 테스트입니다. 다른 설명 없이 OK 두 글자만 출력하십시오.','OK라고 답하십시오.',{taskKind:'test',maxOutputTokens:512,operationLabel:'AI 연결 테스트'});d.draft.test='ok';d.draft.testMsg=getAiSelectedModel(cfg)+' · '+cleanAiGeneratedText(result.text).slice(0,50);}catch(e){d.draft.test='err';d.draft.testMsg=WLOG.inline("AI 연결 테스트",e);}},aiClear:id=>{const d=WUI.ui.dlg(id),p=normalizeAiProvider(d.draft.provider);if(p==='manual'){notify('외부 AI 복붙은 저장된 인증 정보가 없습니다.','info');return;}if(p==='chatgpt-termux'){
+      if(!confirm('이 브라우저에 저장한 Termux 연결 주소를 삭제할까요?'))return;
+      WishTermux.saveConnection(null);WUIRefreshSettings();WUI.closeSheet(d);return;
+    }if(p==='chatgpt'){
       if(!confirm('이 브라우저의 연결 코드를 삭제할까요? ChatGPT 로그아웃은 연결 프로그램에서 logout을 입력하세요.'))return;
       assertGmStorage();GM_setValue(CHATGPT_PAIRING_KEY,'');WUIRefreshSettings();WUI.closeSheet(d);return;
     }if(!confirm(getAiProviderLabel(p)+'의 저장된 인증 정보를 삭제할까요?'))return;const next={...loadAiSettings()};next[p==='deepseek'?'deepSeekApiKey':p==='firebase'?'firebaseConfig':p==='vertex'?'vertexServiceAccount':p==='anthropic'?'anthropicApiKey':p==='openai'?'openAiApiKey':'apiKey']='';if(p==='firebase')next.firebaseAppCheckDebugToken='';saveAiSettings(next);WUIRefreshSettings();d.committed=true;WUI.closeSheet(d);},
