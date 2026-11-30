@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽 Wish RP Manager Core
 // @namespace    local.rp.context.manager
-// @version      2.0.19.3
+// @version      2.0.19.4
 // @downloadURL  https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Core-ChatGPT.user.js
 // @updateURL    https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Core-ChatGPT.user.js
 // @description  ChatGPT 구독 로그인 · Android Termux 공통 연결 · Gemini 4 Neon · 기존 2차 재구축 · 원문 자유 압축(40% 이상 축소 목표)·원본 JSON 백업/복원 지원
@@ -60,7 +60,7 @@
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '2.0.19.3';
+  const SCRIPT_VERSION = '2.0.19.4';
   const EDITION = 'core';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   // Managers without synchronous GM storage (iOS Userscripts, Greasemonkey 4) cannot keep settings; say so instead of a raw ReferenceError.
@@ -13951,7 +13951,7 @@ function remapLogSelectionKeysByMatch(room,oldBlocks,newBlocks){
     // 고정 = 선순위 holds within the byte budget only: a pick over it and its rounds place the pinned rows over the S1 cap after the logs as
     // 1.7.0 did — the seat with overAfterLogs, a saved order by its own 1.7.0 copy (preferredKeysOver). The first pick is made again only
     // where its order put such a row at the head (a round's lower limit lowers the cap too, so every round reads overAfterLogs).
-    options={...options,overAfterLogs:true,...(options.preferredKeys&&options.preferredKeysOver?{preferredKeys:options.preferredKeysOver}:{})};
+    options={...options,overAfterLogs:true,...(selection.fillKeys?{preferredFillKeys:selection.fillKeys}:{}),...(options.preferredKeys&&options.preferredKeysOver?{preferredKeys:options.preferredKeysOver}:{})};
     // The 1.7.0 order picks from its own pool too: the rows that order took at the refresh but the pinned head displaced go with the
     // plan (recallPlan.standby) and join the pool here only, so within the budget the saved order makes the saved pick, and over it the
     // send fit, the UTF-8 refit and the 413/500 retries pick what the refresh in that order would have.
@@ -13973,7 +13973,7 @@ function remapLogSelectionKeysByMatch(room,oldBlocks,newBlocks){
       text=build(selection.items);bytes=carrierBytesWith(text,reserveOf(selection));
       if(round>=4&&bytes>budget){if(!selection.reserved||carrierBodyBytes(text)>budget)throw requiredByteError(bytes,budget);selection=unreserved(selection);bytes=carrierBodyBytes(text);}
     }
-    return {...selection,byteLimited:true,bytes};
+    return {...selection,...(options.preferredFillKeys?{fillKeys:options.preferredFillKeys}:{}),byteLimited:true,bytes};
   }
   function allFitRequired(item) {
     // The 연표 is never a 꼭 넣는 칸, even included for this session (J-1): it gives way, it never stops a send.
@@ -14383,7 +14383,7 @@ const RecallSeat=(()=>{
   // ids ⊆ todayIds, no id twice, the recent logs first in their order.
   function validSeatOrder(ids,todayIds,recent){const set=new Set(todayIds),seen=new Set();for(const id of ids){if(!set.has(id)||seen.has(id))return false;seen.add(id);}return recent.every((id,i)=>ids[i]===id);}
   // 메아리 빼기: a key_quote card picked next to the earliest saved log block that already carries its quote.
-  function echoDrop(room,selected){
+  function echoDrop(room,selected,count=true){
     const out=new Set(),quotes=selected.filter(i=>injectionCadenceKind(i)==='lore'&&!allFitRequired(i));
     if(!quotes.length)return out;
     const inLogs=new Set(selected.filter(i=>injectionCadenceKind(i)==='log'&&i.logIndex!=null).map(i=>Number(i.logIndex)));
@@ -14393,7 +14393,7 @@ const RecallSeat=(()=>{
       const e=entries.get(String(item.packId)+'\u0000'+String(item.entryId));if(!e||e.type!=='key_quote')continue;
       const q=norm(e.exactQuote||quoteOf(item.content));if(q.length<10)continue;
       let first=-1;for(let i=0;i<L.blockNorm.length;i++)if(L.blockNorm[i]&&L.blockNorm[i].includes(q)){first=i;break;}
-      if(first>=0&&inLogs.has(first)){out.add(item);stats.echo++;}
+      if(first>=0&&inLogs.has(first)){out.add(item);if(count)stats.echo++;}
     }
     return out;
   }
@@ -14555,6 +14555,8 @@ async function chooseAllFitItems(room, items, original, query='', options={}) {
   }
   if(options.prefetch)return null;
   if(head.length)rank={...rank,ids:hoist(rank.ids)};
+  // Optional backfill uses the reviewed order before the seat reserves space for other items.
+  const fillKeys=options.pool?(options.preferredFillKeys??rank.ids.filter(id=>recallGapCandidate(optional[id])).map(id=>pendingItemIdentity(optional[id]))):null;
   if(fitSwap)items=items.map(i=>fitSwap.get(i)||i);
   // 자리 순서 (seat): only in the pick that sets the order (common rule 3). F: this limit less the 꼭 넣는 칸 as fit sends them (after the
   // required fit). LB: the logs today's pick takes (RecallSeat.todayPick: today's rows, limit and byte rounds). A failure keeps today's order.
@@ -14585,7 +14587,7 @@ async function chooseAllFitItems(room, items, original, query='', options={}) {
   // the limit, the lowest-ranked optional items leave one at a time until it fits; required items and latest-date logs stay.
   // K11: the first pass keeps relationship rows; still over the limit, the pass as before (totalLength's pick: that pass only).
   for(const all of options.totalLength?[true]:[false,true])for(let n=rank.ids.length-1;n>=0&&selectedTotal>fitLimit;n--){const item=optional[rank.ids[n]];if(!item||item.autoType==='recent-log'||(!all&&injectionCadenceKind(item)==='relationship')||!selected.includes(item))continue;if(!all)RecallSeat.stats.k11++;selected=selected.filter(i=>i!==item);selectedTotal=exactSize(selected);}
-  return {items:selected,method:rank.method,error:rank.error,total:selectedTotal,fullTotal:whole,omitted:items.length-selected.length,limit,rankedKeys:rank.ids.map(id=>optional[id]).filter(Boolean).map(pendingItemIdentity),...(threadsOut?{threadsOut:true}:{}),...(seatOff?{seatOff:true}:{}),...(seatBranches?{seatBranches}:{}),...(seatHeadOver?{seatHeadOver:true}:{}),...(rankedOver?{rankedKeysOver:rankedOver.map(id=>optional[id]).filter(Boolean).map(pendingItemIdentity)}:options.preferredKeys&&options.preferredKeysOver?{rankedKeysOver:options.preferredKeysOver}:{}),...(reviewTotal!==whole?{reviewTotal}:{}),...(reserve?{reserved:true}:{})};
+  return {items:selected,method:rank.method,error:rank.error,total:selectedTotal,fullTotal:whole,omitted:items.length-selected.length,limit,rankedKeys:rank.ids.map(id=>optional[id]).filter(Boolean).map(pendingItemIdentity),...(fillKeys?{fillKeys}:{}),...(threadsOut?{threadsOut:true}:{}),...(seatOff?{seatOff:true}:{}),...(seatBranches?{seatBranches}:{}),...(seatHeadOver?{seatHeadOver:true}:{}),...(rankedOver?{rankedKeysOver:rankedOver.map(id=>optional[id]).filter(Boolean).map(pendingItemIdentity)}:options.preferredKeys&&options.preferredKeysOver?{rankedKeysOver:options.preferredKeysOver}:{}),...(reviewTotal!==whole?{reviewTotal}:{}),...(reserve?{reserved:true}:{})};
 
     } finally {finish();}
   }
@@ -16918,6 +16920,39 @@ ${AI_JSON_TEXT_RULE}
     for(const content of kept===undefined?items[at].contentMore:items[at].contentMore.filter(t=>t===kept)){const xs=items.slice();xs[at]={...items[at],content};const block=buildContextBlockFromItems(rpMemoAttach(xs,memo),room),injected=buildInjectedMessage(original,block);if(injected.length<=limit&&carrierBodyBytes(injected)<=bytes)return {block,injected,content};}
     return null;
   }
+
+  // Only the current refresh offers new candidates. Ordinary reconciles reuse the extras already sent.
+  const recallGapCandidatesByPending=new WeakMap();
+  function recallGapCandidate(item){
+    return (item?.autoType==='related-log'||item?.autoType==='related-lore')&&!allFitRequired(item);
+  }
+  function recallGapFill(room,original,active,candidates,limit,byteBudget){
+    if(!candidates.length)return null;
+    const keys=new Set(active.map(pendingItemIdentity));
+    const contents=new Set(active.map(item=>String(item.content||'').trim()));
+    const measure=createWishContextMeasure(original,room);
+    const secret=RecallWarm.get(room)?.secret;
+    const items=[];
+    let result=null,existingEchoes;
+    for(const item of candidates){
+      if(!recallGapCandidate(item))continue;
+      const key=pendingItemIdentity(item),content=String(item.content||'').trim();
+      if(!key||!content||keys.has(key)||contents.has(content))continue;
+      const trial=[...active,...items,item];
+      if(measure.totalLength(trial)>limit)continue;
+      if(secret&&item.autoType==='related-lore'&&RecallSeat.secretNear(item.title+'\n'+content,secret))continue;
+      const block=buildContextBlockFromItems(trial,room),injected=buildInjectedMessage(original,block);
+      if(injected.length>limit||carrierBodyBytes(injected)>byteBudget)continue;
+      existingEchoes??=RecallSeat.echoDrop(room,active,false);
+      const echoes=RecallSeat.echoDrop(room,trial,false);
+      if([...echoes].some(echo=>!existingEchoes.has(echo)))continue;
+      keys.add(key);
+      contents.add(content);
+      items.push(item);
+      result={items,block,injected};
+    }
+    return result;
+  }
   // RP 메모 (퇴장한 인물): one line for up to two registered people (the warm-up's mentions: not the player, not archived) who are
   // named in the dated log but in none of its latest 15 events, not on the stage and not in the 현재상태 text, each with the heading
   // of the last event naming them (most events first, then the later last event). Nothing before the warm-up has run, and a person
@@ -17611,7 +17646,7 @@ function loreEntrySourceHashCached(entry) { const text = loreEntrySourceText(ent
     const retained=!selection&&!allowAi&&previousPlan?.inventoryHash===aiHashTiny(inventory)&&previousPlan.inventoryChars===inventory.length&&previousPlan.method==='ai'&&Array.isArray(previousPlan.rankedKeys);
     let standby=[];
     if(!selection){
-      const pick=more=>chooseAllFitItemsWithinBytes(room,normalPlan,original,query,{pool:true,forceLocal:!allowAi||!hasOriginal,scoresOnly:true,sceneText:scene,...(retained?{preferredKeys:previousPlan.rankedKeys,preferredKeysOver:previousPlan.rankedKeysOver,preferredMethod:'ai'}:{}),wholeRequired:sceneOver&&state.nameSceneByChatId.get(String(room.chatId))?sceneAdds(room):null,...(reserve?{reserve}:{}),...more},fitText);
+      const pick=more=>chooseAllFitItemsWithinBytes(room,normalPlan,original,query,{pool:true,forceLocal:!allowAi||!hasOriginal,scoresOnly:true,sceneText:scene,...(retained?{preferredKeys:previousPlan.rankedKeys,preferredKeysOver:previousPlan.rankedKeysOver,preferredFillKeys:previousPlan.fillKeys,preferredMethod:'ai'}:{}),wholeRequired:sceneOver&&state.nameSceneByChatId.get(String(room.chatId))?sceneAdds(room):null,...(reserve?{reserve}:{}),...more},fitText);
       // The warm index (seat.warm) is read here only, in the pick that chooses; an all-fit room never pays for it.
       if(seat)seat.warm=RecallWarm.get(room);
       selection=await pick(seat?{seat}:{});
@@ -17634,8 +17669,15 @@ function loreEntrySourceHashCached(entry) { const text = loreEntrySourceText(ent
     const inactive=[...fixedLogs,...relatedLogs.slice(0,logTarget),...loreAnchors,...relatedLore.slice(0,loreTarget)].filter(item=>!eligible.has(item));
     const carry=item=>{const old=previous.get(pendingItemIdentity(item));return {...item,totalTurns:0,usedTurns:0,turnStartUserId:old?.turnStartUserId||pending.latestUserId||pending.turnStartUserId};};
     const recalled=[...selection.items.filter(item=>injectionCadenceKind(item)==='timeline'),...logs,...lore,...inactive].map(carry);
+    recallGapCandidatesByPending.delete(pending);
+    if(selection.fillKeys?.length){
+      const chosen=new Set(selection.items.map(pendingItemIdentity));
+      const available=new Map(normalPlan.filter(recallGapCandidate).map(item=>[pendingItemIdentity(item),item]));
+      const extras=selection.fillKeys.flatMap(key=>available.has(key)&&!chosen.has(key)?[carry(available.get(key))]:[]);
+      if(extras.length)recallGapCandidatesByPending.set(pending,extras);
+    }
     pending.items=[...selectedBase,...recalled];delete pending.recallNeedsRefresh;
-    pending.recallPlan={inventoryHash:aiHashTiny(inventory),inventoryChars:inventory.length,method:selection.method,rankedKeys:selection.rankedKeys||selection.items.filter(i=>!allFitRequired(i)).map(pendingItemIdentity),...(selection.rankedKeysOver?{rankedKeysOver:selection.rankedKeysOver}:{}),...(standby.length?{standby:standby.map(carry)}:{}),queryHash:retained?previousPlan.queryHash:aiHashTiny(query),fullTotal:selection.fullTotal,total:selection.total,omitted:selection.omitted,limit:selection.limit,retained:!!retained,...(selection.byteLimited?{byteLimited:true}:{})};
+    pending.recallPlan={inventoryHash:aiHashTiny(inventory),inventoryChars:inventory.length,method:selection.method,rankedKeys:selection.rankedKeys||selection.items.filter(i=>!allFitRequired(i)).map(pendingItemIdentity),...(selection.fillKeys?.length?{fillKeys:selection.fillKeys}:{}),...(selection.rankedKeysOver?{rankedKeysOver:selection.rankedKeysOver}:{}),...(standby.length?{standby:standby.map(carry)}:{}),queryHash:retained?previousPlan.queryHash:aiHashTiny(query),fullTotal:selection.fullTotal,total:selection.total,omitted:selection.omitted,limit:selection.limit,retained:!!retained,...(selection.byteLimited?{byteLimited:true}:{})};
     room.lastLoreSearch={at:Date.now(),queryHash:aiHashTiny(query),semanticUsed:!!vector,semanticError,matchedLore:lore.length,
       matchedLogs:logs.filter(item=>item.autoType==='related-log').length,reviewMethod:review.method,reviewError:review.error,
       reviewReason:review.reason||'',reviewBaseTotal:hasOriginal?plan.fullTotal:null,reviewLimit:limit,reviewCarrierId:plan.messageId};
@@ -19339,8 +19381,12 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
     p.cadenceTurn=pendingCadenceTurn(p,frame,false);
     p.nextCadenceTurn=pendingCadenceTurn(p,frame,true);
     const actuallyRemaining=activePendingItems(p);
-    const tlKept=refreshing?undefined:(activePendingItems(projected).find(i=>i?.slotId==='__timeline'&&typeof i.contentNow==='string')?.content??null);
-    let active=filterItemsByInjectionCadence(room,safeMemoryItems(room,timelineNow(activePendingItems(projected))),cadenceTurn);
+    const projectedItems=activePendingItems(projected);
+    const isGapItem=item=>item.recallGap&&recallGapCandidate(item);
+    const gapCandidates=recallGapCandidatesByPending.get(p)??projectedItems.filter(isGapItem);
+    recallGapCandidatesByPending.delete(p);
+    const tlKept=refreshing?undefined:(projectedItems.find(i=>i?.slotId==='__timeline'&&typeof i.contentNow==='string')?.content??null);
+    let active=filterItemsByInjectionCadence(room,safeMemoryItems(room,timelineNow(projectedItems.filter(i=>!isGapItem(i)))),cadenceTurn);
     if(!newId || !active.length){
       await restorePendingCarriers(room,p);
       p.messageId='';p.verified=false;p.verifiedAt=0;p.observedHead='';p.awaitingCarrier=!newId;p.contextBlock='';delete p.previousCarrierCleanup;delete p.reroll;
@@ -19386,6 +19432,16 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
     if(memoSent&&(injected.length>allFitLimit(room)||carrierBodyBytes(injected)>APP.carrierByteBudget)){memoSent=null;block=buildContextBlockFromItems(active,room);injected=buildInjectedMessage(original,block);}
     // 빈자리 채우기: the pick made with today's 연표 text, a fuller one where the text with the memos kept above stays within both limits.
     let tlSent=null;{const f=timelineFill(active,memoSent,room,original,allFitLimit(room),APP.carrierByteBudget,tlKept);if(f)({block,injected,content:tlSent}=f);}
+    // Give the original selection, the memos and the fuller timeline first use of the budget.
+    const unfilled={block,injected};
+    let gap=null;
+    if(gapCandidates.length){
+      const eligible=filterItemsByInjectionCadence(room,safeMemoryItems(room,gapCandidates.filter(i=>!removed.has(pendingItemIdentity(i)))),cadenceTurn);
+      const rendered=rpMemoAttach(tlSent?active.map(i=>i.slotId==='__timeline'?{...i,content:tlSent}:i):active,memoSent);
+      try{gap=recallGapFill(room,original,rendered,eligible,allFitLimit(room),APP.carrierByteBudget);}
+      catch(error){console.debug('[Wish] recall backfill skipped',error);}
+      if(gap)({block,injected}=gap);
+    }
     if(injected.length>allFitLimit(room))throw new Error('이전 AI 원문과 주입 내용이 길이 한도를 넘습니다. 항목을 줄여 주세요.');
     if(carrierBodyBytes(injected)>APP.carrierByteBudget)throw carrierByteError('이전 AI 원문과 주입 내용이',carrierBodyBytes(injected),APP.carrierByteBudget,'항목을 줄여 주세요.');
     let next={...p,messageId:newId,originalText:original,contextBlock:block,items:p.items,injectedChars:block.length,originalChars:original.length,
@@ -19403,12 +19459,23 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
       try{
         patchVerification=await patchMessage(apiChatIdOf(room),newId,injected);
       }catch(error){
+        if(gap&&(isServerPatch500(error)||isServerPatch413(error)||error?.code==='WISH_CARRIER_UTF8_REFIT')){
+          if(room.pending!==next||allFitSourceStamp(room)!==sourceStamp)throw Error('서버 재시도 준비 중 기억 또는 설정이 변경되어 재적용을 보류했습니다.');
+          gap=null;
+          ({block,injected}=unfilled);
+          if(injected.length<=allFitLimit(room)&&carrierBodyBytes(injected)<=APP.carrierByteBudget){
+            next={...next,contextBlock:block,injectedChars:block.length,carrierChars:injected.length,carrierArmedAt:Date.now()};
+            savePendingBackup(room.chatId,next);room.pending=next;await saveRoom(room);
+            try{patchVerification=await patchMessage(apiChatIdOf(room),newId,injected,typeof error?.serverText==='string'?error.serverText:raw);}
+            catch(again){if(typeof error?.serverText==='string'&&typeof again?.serverText!=='string')again.serverText=error.serverText;error=again;}
+          }
+        }
         // RP 메모: a server refusal (500, 413, the UTF-8 refit) of a write that carried them is an overflow — they leave first: the same
         // items without them go again at this write's own limits, with no notice, and the room keeps the text without them until the
         // next fresh build (the sent-copy sync below). Only a refusal of that write goes on to the step-down, which reads no reserve.
         // 빈자리 채우기: a write that carried the fuller 연표 is read the same way, one step before — 2.0.2's first write goes again
         // (today's 연표 text, the memos kept above), with no notice; only a refusal of that one goes on as 2.0.2's, below.
-        if(tlSent&&(isServerPatch500(error)||isServerPatch413(error)||error?.code==='WISH_CARRIER_UTF8_REFIT')){
+        if(tlSent&&!patchVerification&&(isServerPatch500(error)||isServerPatch413(error)||error?.code==='WISH_CARRIER_UTF8_REFIT')){
           if(room.pending!==next||allFitSourceStamp(room)!==sourceStamp)throw Error('서버 재시도 준비 중 기억 또는 설정이 변경되어 재적용을 보류했습니다.');
           tlSent=null;const nowBlock=buildContextBlockFromItems(rpMemoAttach(active,memoSent),room),nowText=buildInjectedMessage(original,nowBlock);
           if(nowText.length<=allFitLimit(room)&&carrierBodyBytes(nowText)<=APP.carrierByteBudget){
@@ -19462,6 +19529,14 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
     verification=raw===injected?{verified:true,serverChars:raw.length}:patchVerification;
     if(!verification.verified)throw new Error('이전 AI 주입을 서버에서 확인하지 못했습니다. 복구 정보는 보존했습니다.');
     }catch(error){if(sendReason)return {readFailed:error};throw error;}
+    if(next.items.some(isGapItem))next.items=next.items.filter(i=>!isGapItem(i));
+    if(gap){
+      const extras=gap.items.map(item=>({...item,usedTurns:countItemUserTurns(item,frame,p),recallGap:true}));
+      next.items=[...next.items,...extras];
+      next.selection.keys.push(...extras.map(pendingItemIdentity));
+      next.selection.omitted=Math.max(0,next.selection.omitted-extras.length);
+      active=[...active,...extras];
+    }
     // A 서사 고리 list shortened to fit is what the carrier holds: keep that copy so the panel reads the sent text.
     const sentThreads=active.find(i=>injectionCadenceKind(i)==='threads');
     if(sentThreads)next.items=next.items.map(i=>injectionCadenceKind(i)==='threads'&&i.content!==sentThreads.content?{...i,content:sentThreads.content,reason:sentThreads.reason}:i);
