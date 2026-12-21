@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽 Wish RP Manager Core
 // @namespace    local.rp.context.manager
-// @version      2.0.19.5
+// @version      2.0.19.4
 // @downloadURL  https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Core-ChatGPT.user.js
 // @updateURL    https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Core-ChatGPT.user.js
 // @description  ChatGPT 구독 로그인 · Android Termux 공통 연결 · Gemini 4 Neon · 기존 2차 재구축 · 원문 자유 압축(40% 이상 축소 목표)·원본 JSON 백업/복원 지원
@@ -60,7 +60,7 @@
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '2.0.19.5';
+  const SCRIPT_VERSION = '2.0.19.4';
   const EDITION = 'core';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   // Managers without synchronous GM storage (iOS Userscripts, Greasemonkey 4) cannot keep settings; say so instead of a raw ReferenceError.
@@ -15350,13 +15350,13 @@ async function chooseAllFitItems(room, items, original, query='', options={}) {
 function openDefaultExtraPresetDialog(room,group='extra'){const ch=group==='character';return WUIOpenPromise('presets',{wishRoom:room,...(ch?{group}:{}),draft:{list:structuredClone(loadDefaultExtraPreset(group).items).map(p=>({...p,ret:String(p.retentionTurns),...(ch?{aliases:p.aliases.join(', ')}:{})}))}});}
   // Optional manual storage adapter. No timers, startup requests or shared server.
   const WishKoofr=(()=>{
-    const KEY='wish-core-koofr-temp-v1',BASE='https://app.koofr.net/dav/Koofr/',ROOT=BASE+'Wish-Core-Backups/',PLATFORM='Crack',FOLDER=ROOT+PLATFORM+'/';
+    const KEY='wish-core-koofr-temp-v1',BASE='https://app.koofr.net/dav/Koofr/',FOLDER=BASE+'Wish-Core-Backups/';
     const FILE=/^wish-core_\d{13}_\d+rooms_[a-f0-9-]{36}\.json$/;
     let busy=false,rows=[],error='',status='',account='',step='';
     const config=()=>{try{const x=GM_getValue(KEY,{});return {email:String(x.email||''),password:String(x.password||'')};}catch{return {email:'',password:''};}};
     const ready=c=>!!c.email&&!!c.password;
     const identity=c=>c.email+'\n'+c.password;
-    const view=()=>{const c=config();if(account!==identity(c)){rows=[];account=identity(c);}return {ready:ready(c),device:'크랙 전용 · Wish-Core-Backups/Crack',enc:false,list:rows,busy,loading:false,error,last:status,step};};
+    const view=()=>{const c=config();if(account!==identity(c)){rows=[];account=identity(c);}return {ready:ready(c),device:'Koofr · 개인 저장소',enc:false,list:rows,busy,loading:false,error,last:status,step};};
     const safeFile=id=>{if(!FILE.test(String(id)))throw Error('Wish 백업 파일명이 아닙니다.');return FOLDER+id;};
     function request(c,method,url,data,headers={},timeout=60000){
       if(!ready(c))throw Error('Koofr 이메일과 앱 비밀번호를 입력해 주세요.');
@@ -15412,9 +15412,9 @@ function openDefaultExtraPresetDialog(room,group='extra'){const ch=group==='char
       await run('백업 파일 구성 중',async(c,stage)=>{
         if(identity(cfg)!==identity(c))throw Error('연결이 변경되어 백업을 취소했습니다.');
         const data=subset(await createManagerBackup(),choice.ids,choice.settings);if(!data.rooms.length)throw Error('선택한 방이 없습니다.');
-        const text=JSON.stringify({...data,koofrPlatform:PLATFORM});
+        const text=JSON.stringify(data);
         const slowMs=Math.min(600000,60000+Math.ceil(text.length/1048576)*30000);
-        stage('백업 올리는 중');for(const dir of [ROOT,FOLDER])check(await request(c,'MKCOL',dir),[201,405]);
+        stage('백업 올리는 중');const mk=await request(c,'MKCOL',FOLDER);check(mk,[201,405]);
         const id='wish-core_'+Date.now()+'_'+data.rooms.length+'rooms_'+crypto.randomUUID()+'.json';
         check(await request(c,'PUT',safeFile(id),text,{'Content-Type':'application/json; charset=utf-8','If-None-Match':'*'},slowMs),[201,204]);
         stage('원문 검증 중');const verification=check(await request(c,'GET',safeFile(id),undefined,{},slowMs),[200]);if(verification.responseText!==text)throw WLOG.tag(Error('업로드 후 원문 검증에 실패했습니다. 저장소 목록을 확인해 주세요.'),'KOOFR_VERIFY');
@@ -15422,10 +15422,7 @@ function openDefaultExtraPresetDialog(room,group='extra'){const ch=group==='char
       });
     }
     async function restore(id){let data,captured;
-      await run('백업 파일 읽는 중',async c=>{captured=identity(c);const row=rows.find(x=>x.id===id);if(!row)throw Error('목록을 다시 조회해 주세요.');const r=check(await request(c,'GET',safeFile(id),undefined,{},Math.min(600000,60000+Math.ceil((Number(row.bytes)||0)/1048576)*30000)),[200]);let raw;
-        try{raw=JSON.parse(r.responseText);}catch(e){throw WLOG.tag(Error('백업 JSON을 읽을 수 없습니다.'),'BACKUP_JSON_PARSE');}
-        if(raw?.koofrPlatform!=null&&raw.koofrPlatform!==PLATFORM)throw Error('다른 플랫폼에서 만든 Koofr 백업입니다. 해당 코어에서 복원하세요.');
-        try{data=validateManagerBackup(raw);}catch(e){throw WLOG.tag(Error('지원하는 Wish Core 백업이 아니거나 손상됐습니다.'),WLOG.kindOf(e)||(e instanceof SyntaxError?'BACKUP_JSON_PARSE':'BACKUP_BAD'));}});
+      await run('백업 파일 읽는 중',async c=>{captured=identity(c);const row=rows.find(x=>x.id===id);if(!row)throw Error('목록을 다시 조회해 주세요.');const r=check(await request(c,'GET',safeFile(id),undefined,{},Math.min(600000,60000+Math.ceil((Number(row.bytes)||0)/1048576)*30000)),[200]);try{data=validateManagerBackup(JSON.parse(r.responseText));}catch(e){throw WLOG.tag(Error('지원하는 Wish Core 백업이 아니거나 손상됐습니다.'),WLOG.kindOf(e)||(e instanceof SyntaxError?'BACKUP_JSON_PARSE':'BACKUP_BAD'));}});
       const [existingRooms,libs]=await WLOG.show('백업 파일 읽는 중',async()=>[await getAllRooms(),await getAllCharacterLibraries()]),choice=await openBackupImportDialog(data,existingRooms,libs);if(!choice)return;
       await run('백업 복원 중',async c=>{if(identity(c)!==captured)throw Error('연결이 바뀌어 복원을 취소했습니다.');const restored=await restoreManagerBackup(data,choice);await finishLocalRestoreUi(restored);MemoryDiff.invalidate();});
     }
@@ -24483,13 +24480,13 @@ diff:`<div class="m3-shell">
     roomCopy:copyDialogView,
     roomName:roomNameDialogView,
     loreSplit:loreSplitDialogView,
-    kvSettings(d){const c=d.draft,busy=WishKoofr.view().busy;return sheet(d,{title:'Koofr 연결',body:`<section class="m3-grp"><div class="m3-gt">${ic('cloud')}개인 저장소</div>${field('이메일',inp(D(d,'email'),c.email,'Koofr 가입 이메일','text',NO_FILL))}${field('앱 비밀번호',secretInp(D(d,'password'),c.password,'저장된 비밀번호 유지'),'Koofr → Preferences → Password에서 Wish용 비밀번호를 만드세요. 로그인 비밀번호와 다릅니다.')}<p class="m3-muted">저장 위치: Koofr / Wish-Core-Backups / Crack<br>연결 정보는 이 확장 프로그램에만 저장하며 백업에 포함하지 않습니다.</p></section><div class="m3-status ${c.test==='ok'?'m3-ok':c.test==='err'?'m3-err':''}">${ic(c.test==='ok'?'check':'cloud')}<span>${esc(c.test==='busy'?'연결 확인 중…':c.testMsg||'버튼을 누를 때만 통신합니다. 백업은 암호화하지 않은 JSON 파일입니다.')}</span></div>`,foot:`${btn('연결 테스트','kvTest',{arg:d.id,cls:'mini',dis:busy})}${SP}${closeBtn(d,'취소')}${btn('저장','kvSave',{arg:d.id,cls:'primary',dis:busy})}`});},
+    kvSettings(d){const c=d.draft,busy=WishKoofr.view().busy;return sheet(d,{title:'Koofr 연결',body:`<section class="m3-grp"><div class="m3-gt">${ic('cloud')}개인 저장소</div>${field('이메일',inp(D(d,'email'),c.email,'Koofr 가입 이메일','text',NO_FILL))}${field('앱 비밀번호',secretInp(D(d,'password'),c.password,'저장된 비밀번호 유지'),'Koofr → Preferences → Password에서 Wish용 비밀번호를 만드세요. 로그인 비밀번호와 다릅니다.')}<p class="m3-muted">저장 위치: Koofr / Wish-Core-Backups<br>연결 정보는 이 확장 프로그램에만 저장하며 백업에 포함하지 않습니다.</p></section><div class="m3-status ${c.test==='ok'?'m3-ok':c.test==='err'?'m3-err':''}">${ic(c.test==='ok'?'check':'cloud')}<span>${esc(c.test==='busy'?'연결 확인 중…':c.testMsg||'버튼을 누를 때만 통신합니다. 백업은 암호화하지 않은 JSON 파일입니다.')}</span></div>`,foot:`${btn('연결 테스트','kvTest',{arg:d.id,cls:'mini',dis:busy})}${SP}${closeBtn(d,'취소')}${btn('저장','kvSave',{arg:d.id,cls:'primary',dis:busy})}`});},
     kvRooms(d){const n=d.rows.filter(r=>d.draft.pick[r.key]).length;return sheet(d,{title:'백업할 방 선택',desc:'같은 이름이어도 방 ID로 구분합니다',body:`<div class="m3-row m3-bottomgap">${btn('현재 방만','kvRoomPick',{arg:d.id+'|current',cls:'mini'})}${btn('전체 선택','kvRoomPick',{arg:d.id+'|all',cls:'mini'})}${btn('선택 해제','kvRoomPick',{arg:d.id+'|none',cls:'quiet mini'})}</div>${d.rows.map(r=>`<label class="m3-cbx ${d.draft.pick[r.key]?'is-on':''}" data-key="kv-${r.key}"><input type="checkbox" data-bind="${D(d,'pick.'+r.key)}"${d.draft.pick[r.key]?' checked':''}><span class="m3-box"></span><span class="m3-t"><b>${esc(r.label)}${r.current?tag('현재 방','ok'):''}</b><small>${esc(r.detail)}</small></span></label>`).join('')||empty('저장된 방이 없습니다.')}<section class="m3-grp m3-topgap">${tog('공용 지침·설정도 함께 저장',D(d,'includeSettings'),d.draft.includeSettings,'선택한 방의 기억·인지·관계·연결 자료집은 항상 함께 저장합니다. API 키는 포함하지 않습니다.')}</section>`,foot:`<span class="m3-muted">${n}개 방 선택</span>${SP}${closeBtn(d,'취소')}${btn('선택한 방 백업','kvRoomAccept',{arg:d.id,cls:'primary',dis:!n})}`});},
     kvList(d){const c=WishKoofr.view(),groups=new Map();d.draft.pick||={};const selecting=!!d.draft.selecting,pick=d.draft.pick,n=c.list.filter(b=>pick[b.id]).length;
       for(const b of c.list){const key=b.deviceId||b.dev||'unknown';if(!groups.has(key))groups.set(key,{id:key,name:b.dev||'이름 없는 기기',mine:b.mine,rows:[]});groups.get(key).rows.push(b);}
       const info=b=>`<b>${esc(b.when)}</b><small>${b.rooms}개 방 · ${esc(b.size)} · Core 백업 · ${b.auto?'자동':'수동'}${b.encrypted?' · 암호화':''}</small>${b.roomNames?'<small class="m3-cloud-names" title="'+esc(b.roomNames)+'">'+esc(b.roomNames)+'</small>':''}`;
       const rows=[...groups.values()].sort((a,b)=>Number(b.mine)-Number(a.mine)).map(g=>`<div class="m3-cloud-group" data-key="device-${esc(g.id)}"><div class="m3-cloud-title">${g.mine?'<span class="m3-chip known">이 기기</span>':''}${esc(g.name)}<small>${g.rows.length}개</small></div>${g.rows.map(b=>`<div class="m3-cloud-row ${b.auto?'auto':''}" data-key="backup-${esc(b.id)}">${selecting?`<label class="m3-cbx m3-cloud-pick ${pick[b.id]?'is-on':''}" style="padding:0;margin:0"><input type="checkbox" data-bind="${D(d,'pick.'+enc(b.id))}"${pick[b.id]?' checked':''}${c.busy?' disabled':''}><span class="m3-box"></span><span class="m3-t">${info(b)}</span></label>`:`<div class="m3-cloud-info m3-cbx m3-cloud-pick" style="padding:0;margin:0"><span class="m3-box" aria-hidden="true"></span><span class="m3-t">${info(b)}</span></div>`}<div class="m3-row m3-cloud-actions">${btn('복원','kvRestore',{arg:b.id,cls:'mini',dis:c.busy})}</div></div>`).join('')}</div>`).join('');
-      return sheet(d,{title:'클라우드 백업 · Koofr',body:`<section class="m3-panel" data-key="cloud-head"><b>${c.ready?'연결됨':'연결 설정이 필요합니다'}</b><div class="m3-muted">${esc(c.device)} · ${c.enc?'암호화 켜짐':'암호화 꺼짐'}${c.last?' · '+esc(c.last):''}</div><div class="m3-status m3-topgap">자동 업로드·자동 삭제 없음<br>이전 공용 백업은 상위 폴더에 남아 있습니다. 크랙 백업만 Crack 폴더로 복사한 뒤 목록을 새로고침하세요.</div><div class="m3-row m3-card-actions">${btn('방 골라 백업','kvBackup',{cls:(c.ready?'primary ':'')+'mini',icon:'up',dis:!c.ready||c.loading||c.busy})}${btn('목록 새로고침','kvRefresh',{cls:'mini',icon:'refresh',dis:!c.ready||c.loading||c.busy})}${btn('연결 설정','kvSettings',{cls:(c.ready?'quiet':'primary')+' mini',icon:'set',dis:c.busy})}${c.ready?btn('연결 해제','kvDisconnect',{cls:'quiet mini',dis:c.busy}):''}</div></section>${c.retentionWarning?'<div class="m3-status m3-warning">'+esc(c.retentionWarning)+'</div>':''}${c.error?'<section class="m3-panel m3-alert"><b>목록을 불러오지 못했습니다</b><p>'+esc(c.error)+'</p></section>':''}${c.step?'<p class="m3-muted" role="status">'+esc(c.step)+'</p>':''}${rows||empty(c.ready?'목록 새로고침을 눌러 저장된 백업을 확인하세요.':'Koofr 이메일과 앱 비밀번호를 먼저 설정해 주세요.')}`,foot:`${selecting||c.list.length?btn(selecting?'선택 취소':'백업 선택','kvSelect',{arg:d.id,cls:'quiet mini',dis:c.busy}):''}${selecting?btn('전체 선택','kvPick',{arg:d.id+'|all',cls:'quiet mini',dis:c.busy})+btn('선택 해제','kvPick',{arg:d.id+'|none',cls:'quiet mini',dis:c.busy}):''}${SP}${selecting?btn(n+'개 삭제','kvRemove',{arg:d.id,cls:'danger mini',dis:!n||c.busy}):''}${closeBtn(d)}`});
+      return sheet(d,{title:'클라우드 백업 · Koofr',body:`<section class="m3-panel" data-key="cloud-head"><b>${c.ready?'연결됨':'연결 설정이 필요합니다'}</b><div class="m3-muted">${esc(c.device)} · ${c.enc?'암호화 켜짐':'암호화 꺼짐'}${c.last?' · '+esc(c.last):''}</div><div class="m3-status m3-topgap">수동 저장·불러오기 · 자동 업로드·자동 삭제 없음</div><div class="m3-row m3-card-actions">${btn('방 골라 백업','kvBackup',{cls:(c.ready?'primary ':'')+'mini',icon:'up',dis:!c.ready||c.loading||c.busy})}${btn('목록 새로고침','kvRefresh',{cls:'mini',icon:'refresh',dis:!c.ready||c.loading||c.busy})}${btn('연결 설정','kvSettings',{cls:(c.ready?'quiet':'primary')+' mini',icon:'set',dis:c.busy})}${c.ready?btn('연결 해제','kvDisconnect',{cls:'quiet mini',dis:c.busy}):''}</div></section>${c.retentionWarning?'<div class="m3-status m3-warning">'+esc(c.retentionWarning)+'</div>':''}${c.error?'<section class="m3-panel m3-alert"><b>목록을 불러오지 못했습니다</b><p>'+esc(c.error)+'</p></section>':''}${c.step?'<p class="m3-muted" role="status">'+esc(c.step)+'</p>':''}${rows||empty(c.ready?'목록 새로고침을 눌러 저장된 백업을 확인하세요.':'Koofr 이메일과 앱 비밀번호를 먼저 설정해 주세요.')}`,foot:`${selecting||c.list.length?btn(selecting?'선택 취소':'백업 선택','kvSelect',{arg:d.id,cls:'quiet mini',dis:c.busy}):''}${selecting?btn('전체 선택','kvPick',{arg:d.id+'|all',cls:'quiet mini',dis:c.busy})+btn('선택 해제','kvPick',{arg:d.id+'|none',cls:'quiet mini',dis:c.busy}):''}${SP}${selecting?btn(n+'개 삭제','kvRemove',{arg:d.id,cls:'danger mini',dis:!n||c.busy}):''}${closeBtn(d)}`});
     },
     /* props: { src, rooms:[{id,label,sum,diff,current}], libs:[{id,label,sum,diff,owner}], draft:{ pick:{} } } → act bkApply(dlgId) */
     backupImport(d) {
