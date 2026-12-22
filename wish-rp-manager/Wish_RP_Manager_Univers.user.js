@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽 Wish RP Manager Core for Univers
 // @namespace    local.rp.context.manager.univers
-// @version      2.0.19.28
+// @version      2.0.19.29
 // @downloadURL  https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Univers.user.js
 // @updateURL    https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Univers.user.js
 // @description  ChatGPT 구독 로그인 · Android Termux 공통 연결 · Gemini 4 Neon · 기존 2차 재구축 · 원문 자유 압축(40% 이상 축소 목표)·원본 JSON 백업/복원 지원
@@ -61,7 +61,7 @@
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '2.0.19.28';
+  const SCRIPT_VERSION = '2.0.19.29';
   const IS_UNI = /^(?:www\.)?univers\.chat$/.test(location.hostname);
   const EDITION = 'core';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -1389,6 +1389,7 @@
   let wishUniNewest = null;
   function wishUniScrollEnd(row){
     let box=row?.row||row;
+    if(box?.nodeType!==1||!box.isConnected)return false;
     for(;box&&box!==document.body;box=box.parentElement){
       const style=getComputedStyle(box);
       if(/(auto|scroll|overlay)/.test(style.overflowY)&&box.scrollHeight>box.clientHeight+1)
@@ -1399,7 +1400,8 @@
   }
   function wishUniCurrentHead(rid,head,loaded=null){
     if(!head || !Number.isSafeInteger(head.sequence))return false;
-    const entry=loaded||wishUniRows(rid,1,true)[0];
+    // Turn snapshots contain message records without a DOM element.
+    const entry=loaded?.row?.isConnected?loaded:wishUniRows(rid,1,true)[0];
     if(!entry||entry.message._id!==head._id||!wishUniScrollEnd(entry))return false;
     if(wishUniNewest?.rid!==rid)wishUniNewest={rid,sequence:head.sequence,id:head._id,text:head.content};
     else Object.assign(wishUniNewest,{sequence:head.sequence,id:head._id,text:head.content});
@@ -1632,7 +1634,7 @@
     return {messages,cursor:more===false?'':String(cursor??''),more,total:Number(meta?.totalCount??meta?.total??data?.totalCount)};
   }
 
-  async function wishUniServerHistory(rid,rows,check,allowAhead=false){
+  async function wishUniServerHistory(rid,rows,check,allowAhead=false,locations=null){
     let head=rows[0].message,ahead=false;
     const seen=new Set(),cursors=new Set(),recent=[];
     let ascending=false,limit=50,cursor='',expanded=false,firstPage=null,complete=false;
@@ -1671,6 +1673,7 @@
         if(prev?.rawSequence!=null&&m.rawSequence!=null&&prev.rawSequence!==m.rawSequence+1)
           throw Error('서버 대화 순번이 연속되지 않습니다.');
         seen.add(m._id);recent.push(m);
+        locations?.set(m._id,{limit,cursor});
       }
       if(!page.cursor&&page.more!==true&&(recent.length===head.sequence||page.total===recent.length)){
         if(Number.isFinite(page.total)&&page.total!==recent.length)break;
@@ -1867,12 +1870,12 @@
           const extended=await get(rid,id,knownRole,href,Math.min(1000,n+1));
           if(extended)return extended;
         }
-        throw Error('서버 목록에서 주입 원문을 확인하지 못했습니다. 대화 맨 아래에서 저장본 재검증을 눌러 현재 대상을 다시 확인하세요.');
+        throw Object.assign(Error('서버 목록에서 주입 원문을 확인하지 못했습니다. 대화 맨 아래에서 저장본 재검증을 눌러 현재 대상을 다시 확인하세요.'),{code:'UNI_LOOKUP_MISS'});
       }
       return entry;
     }
 
-    async function save(rid,id,text,expected,assertTarget){
+    async function save(rid,id,text,expected,assertTarget,restorePage=null){
       const href=location.href;
       assertScope(rid,href);
       if(unconfirmed.has(href))throw Error('직전 API 저장 결과를 확인하지 못했습니다. 새로고침 후 서버 재검증을 실행해 주세요.');
@@ -1881,7 +1884,9 @@
 
       const mutationMark=wishHistoryMutationCount;
       const remote=uniActiveRemote(rid);
-      const before=remote?await get(rid,id,'assistant',href,10,null,remote.validate):await read(rid,id,'assistant',href);
+      const before=restorePage?await get(rid,id,'assistant',href,restorePage.limit,{cursor:restorePage.cursor}):
+        remote?await get(rid,id,'assistant',href,10,null,remote.validate):await read(rid,id,'assistant',href);
+      if(restorePage&&before)before.cursor=restorePage.cursor;
       if(!before)throw uniPause('최근 대화에서 주입 대상을 확인하지 못했습니다.');
       if(before.content!==expected)throw Error('유니챗 원문이 변경되어 저장을 중단했습니다.');
       if(before.content===text)return {verified:true,serverChars:text.length,text};
@@ -1943,7 +1948,81 @@
     }
 
     async function recent(rid,validate){await get(rid,null,null,location.href,10,null,validate);}
-    return {read,save,status,recent};
+    // Removal only. Resolve exact server IDs, even outside the virtualized viewport.
+    async function release(room,targets){
+      const rid=String(apiChatIdOf(room)),href=location.href,pending=room.pending;
+      const epoch=localRestoreEpoch,route=state.routeEpoch,mark=wishHistoryMutationCount;
+      const check=()=>{
+        assertScope(rid,href);
+        if(state.currentRoom!==room||room.pending!==pending||epoch!==localRestoreEpoch||
+          route!==state.routeEpoch||wishHistoryMutationCount!==mark||document.hidden||
+          getRoomScopeKey(rid)!==room.chatId||wishUniGenerating(rid)||wishUniEditorDialogs().length)
+          throw uniPause('대화가 변경되어 주입 해제를 보류했습니다. 답변이 끝나면 다시 눌러 주세요.');
+      };
+      const locations=new Map(),resolved=new Set(),results=[];
+      let history;
+      async function lookup(id){
+        if(!history){
+          try{return await read(rid,id,'',href);}
+          catch(e){if(e.code!=='UNI_LOOKUP_MISS')throw e;}
+          let rows=wishUniRows(rid,10,true);
+          if(rows.length&&!wishUniScrollEnd(rows[0])){
+            const remote=await uniOpenRemote(room);
+            rows=(remote?.rows||[]).map(({message:m})=>({message:{...m,rawSequence:m.sequence+Number(room.uniSequenceOffset||0)}}));
+          }
+          if(!rows.length||rows[0].message.role!=='assistant'||rows.some(r=>r.busy))
+            throw Error('이전 주입 기록을 확인하려면 대화 맨 아래에서 주입 해제를 다시 눌러 주세요.');
+          history=await wishUniServerHistory(rid,rows,check,false,locations);
+        }
+        const page=locations.get(id);
+        if(!page){
+          if(history.complete)return null;
+          throw Error('이전 주입 답변까지 조회되지 않아 해제를 보류했습니다. 주입 기록은 유지됩니다.');
+        }
+        const hit=await get(rid,id,'',href,page.limit,{cursor:page.cursor});
+        if(!hit)throw Error('조회 중 서버 대화 순서가 변경되었습니다. 주입 해제를 다시 눌러 주세요.');
+        return {...hit,cursor:page.cursor};
+      }
+      check();
+      // Clean older copies first so a failed lookup cannot strip the active injection.
+      for(const target of [...targets].reverse()){
+        check();
+        const logical=String(target.messageId);
+        let id=logical;
+        if(wishUniSyntheticSequence(rid,logical)){
+          id=String(target.uniVerifiedMessageId||'');
+          if(!id||wishUniSyntheticSequence(rid,id)){
+            const row=wishUniLoadedRow(rid,logical,true);
+            if(!row||row.busy||row.message.role!=='assistant'||!target.contextBlock)
+              throw Error('TXT 기록과 연결된 답변의 실제 ID를 확인할 수 없습니다. 주입 기록은 유지됩니다.');
+            id=row.message._id;
+          }
+        }
+        if(resolved.has(id))continue;
+        resolved.add(id);
+        const current=await lookup(id);check();
+        if(!current){results.push({restored:false,reason:'message_missing'});continue;}
+        const raw=current.content,clean=stripOurContextBlock(raw,false);
+        if(!clean.found){
+          if(!raw.trim()||stripOurContextBlock(raw).found)throw Error('주입 답변이 비어 있거나 주입문 일부가 잘려 원문을 유지했습니다.');
+          results.push({restored:false,reason:'already_clean'});continue;
+        }
+        const role=current.role||wishUniLoadedRow(rid,id,true)?.message.role;
+        if(role!=='assistant')
+          throw Error('주입 답변의 화자를 확인하지 못해 원문을 유지했습니다.');
+        if(logical!==id&&(!target.contextBlock||!raw.includes(target.contextBlock)))
+          throw Error('TXT 기준 주입문과 서버 답변이 달라 원문을 유지했습니다.');
+        const original=target.originalText&&target.contextBlock&&
+          raw===buildInjectedMessage(target.originalText,target.contextBlock)?target.originalText:clean.text;
+        if(!original.trim()||stripOurContextBlock(original).found)
+          throw Error('복원할 최신 AI 원문을 확인하지 못했습니다.');
+        const saved=await save(rid,id,original,raw,check,current);
+        if(!saved.verified)throw Error('서버에서 주입 해제 결과를 확인하지 못했습니다.');
+        results.push({restored:true,reason:'ok'});
+      }
+      check();return results;
+    }
+    return {read,save,status,recent,release};
   })();
 
   function wishUniSyntheticSequence(rid,id) {
@@ -19913,7 +19992,7 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
 
   // keep: the carrier the caller has just written or verified. It is never restored here, even where a cleanup chain kept from an
   // earlier failed hand-off still names it (XSEND-01: a failed write, then the newest turn deleted, made the carrier strip itself).
-  async function restorePendingCarriers(room, pending, keep='') {
+  async function restorePendingCarriers(room, pending, keep='', manual=false) {
     const byId=new Map(),queue=[pending],kept=String(keep||'');
     while(queue.length){
       const candidate=queue.shift();if(!candidate||typeof candidate!=='object')continue;
@@ -19923,8 +20002,8 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
       for(const extra of Array.isArray(candidate.cleanupCarrierMessageIds)?candidate.cleanupCarrierMessageIds:[])queue.push({messageId:String(extra||'')});
     }
     if(!byId.size)return {restored:false,reason:'waiting',results:[]};
-    const results=[];
-    for(const candidate of byId.values())results.push(await restoreCarrierOnly(room,candidate));
+    const results=IS_UNI&&manual?await wishUniTransport.release(room,byId.values()):[];
+    if(!IS_UNI||!manual)for(const candidate of byId.values())results.push(await restoreCarrierOnly(room,candidate));
     const restored=results.some(result=>result.restored),missing=results.some(result=>result.reason==='message_missing');
     return {restored,reason:restored?'ok':missing?'message_missing':results[0]?.reason||'already_clean',results};
   }
@@ -20541,7 +20620,7 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
     // 마지막으로 검증된 주입을 서버에서 먼저 없애지 않는 원자적 handoff입니다.
     const gone=IS_UNI&&reason==='manual-recovery'&&room.uniHistory?.baselineSource==='server'&&
       !wishUniSyntheticSequence(rid,p.messageId)&&!frame.messages.some(m=>m._id===p.messageId||m._id===p.uniVerifiedMessageId);
-    const previousCarrier=!gone&&p.messageId&&p.messageId!==newId?{messageId:String(p.messageId),originalText:String(p.originalText||''),contextBlock:String(p.contextBlock||''),verified:!!p.verified,verifiedAt:Number(p.verifiedAt||0),...(p.previousCarrierCleanup?.messageId?{previousCarrierCleanup:structuredClone(p.previousCarrierCleanup)}:{}),...(Array.isArray(p.cleanupCarrierMessageIds)&&p.cleanupCarrierMessageIds.length?{cleanupCarrierMessageIds:[...p.cleanupCarrierMessageIds]}:{})}:null;
+    const previousCarrier=!gone&&p.messageId&&p.messageId!==newId?{messageId:String(p.messageId),uniVerifiedMessageId:p.uniVerifiedMessageId,originalText:String(p.originalText||''),contextBlock:String(p.contextBlock||''),verified:!!p.verified,verifiedAt:Number(p.verifiedAt||0),...(p.previousCarrierCleanup?.messageId?{previousCarrierCleanup:structuredClone(p.previousCarrierCleanup)}:{}),...(Array.isArray(p.cleanupCarrierMessageIds)&&p.cleanupCarrierMessageIds.length?{cleanupCarrierMessageIds:[...p.cleanupCarrierMessageIds]}:{})}:null;
     if(carrierChanged){await refreshAutomaticMemories(room,frame.messages,null,{deferRecall:true});refreshAutoRecentLogsToPending(room);}
     control?.assertActive?.();
     p.baselineAssistantId=latestId;p.latestUserId=frame.latestUserId;
@@ -20839,11 +20918,10 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
 
     // 네트워크/PATCH 오류 때 finally에서 백업을 지우면 서버에는 숨김 블록이 남고
     // 복원 정보만 사라질 수 있습니다. 복원 또는 이미 정리됨이 확인된 뒤에만 해제합니다.
-    if(IS_UNI&&reason==='manual')await uniOpenRemote(room);
-    const result = await restorePendingCarriers(room, p);
+    const result = await restorePendingCarriers(room,p,'',reason==='manual');
     room.pending = null;
+    try{await saveRoom(room);}catch(error){room.pending=p;throw error;}
     clearPendingBackup(room.chatId);
-    await saveRoom(room);
     scheduleMessageInjectionMagnifier(0);
 
     if (room.chatId === state.currentChatId) {
@@ -26774,7 +26852,9 @@ async function WUIRefreshTurnCount(room, force=false, knownHead=null) {
    // Idle recovery compares a short head; the entire RP is read only on change.
    let head=knownHead,headKey='';if(!force&&snapshot.frame&&(!IS_UNI||uniSyncState(room).checked&&!uniSyncState(room).ahead&&!snapshot.error)){head=head||await fetchRecentMessages(rid,50);headKey=JSON.stringify(sourceManifestOf(head));if(headKey===snapshot.headKey){if(IS_UNI)U3.updateCounts(room,cleanupTurnFrame(snapshot.frame));return;}}
    if(ExternalReplay.changed(rid,replayEpoch)||backgroundWorkPending(rid)||state.currentRoom!==room||route!==state.routeEpoch||epoch!==localRestoreEpoch)return;
-   if(IS_UNI&&head){const live=head[0];if(!wishUniCurrentHead(rid,live))return;wishUniEnsureLedger(room,head.map(message=>({message,busy:false})));}
+   if(IS_UNI&&head){const live=head[0];const rows=wishUniRows(rid);
+     if(!wishUniCurrentHead(rid,live,rows[0])||rows.some(x=>x.busy))return;
+     wishUniEnsureLedger(room,rows);}
    const messages=IS_UNI?await uniSyncTurns(room):await observeFullRoomHistory(room,head);
    if(IS_UNI)uniSyncState(room).error='';
    if(ExternalReplay.changed(rid,replayEpoch)||backgroundWorkPending(rid)||state.currentRoom!==room || route!==state.routeEpoch || epoch!==localRestoreEpoch || String(apiChatIdOf(room)||'')!==rid)return;
