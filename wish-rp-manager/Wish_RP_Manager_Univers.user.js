@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽 Wish RP Manager Core for Univers
 // @namespace    local.rp.context.manager.univers
-// @version      2.0.19.27
+// @version      2.0.19.28
 // @downloadURL  https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Univers.user.js
 // @updateURL    https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Univers.user.js
 // @description  ChatGPT 구독 로그인 · Android Termux 공통 연결 · Gemini 4 Neon · 기존 2차 재구축 · 원문 자유 압축(40% 이상 축소 목표)·원본 JSON 백업/복원 지원
@@ -61,7 +61,7 @@
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '2.0.19.27';
+  const SCRIPT_VERSION = '2.0.19.28';
   const IS_UNI = /^(?:www\.)?univers\.chat$/.test(location.hostname);
   const EDITION = 'core';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -1405,9 +1405,9 @@
     else Object.assign(wishUniNewest,{sequence:head.sequence,id:head._id,text:head.content});
     return true;
   }
-  function wishUniInjectionReady(rid,frame,pending){
+  function wishUniInjectionReady(rid,frame,pending,loaded=null){
     const head=frame.messages[0];
-    return (uniActiveRemote(rid)?.rows[0]?.message===head||wishUniCurrentHead(rid,head))&&head===frame.latest&&!frame.trailingUser&&
+    return (uniActiveRemote(rid)?.rows[0]?.message===head||wishUniCurrentHead(rid,head,loaded))&&head===frame.latest&&!frame.trailingUser&&
       !!wishInjectionTarget(frame)&&!!head.content?.trim()&&
       !wishUniGenerating(rid)&&!document.hidden;
   }
@@ -1862,7 +1862,7 @@
         if(hit)return {...hit,cursor};
       }
       if(!entry){
-        const n=wishUniRows(rid,1)[0]?.message.sequence||0;
+        const n=wishUniRows(rid,1,true)[0]?.message.sequence||0;
         if(n>50){
           const extended=await get(rid,id,knownRole,href,Math.min(1000,n+1));
           if(extended)return extended;
@@ -2018,20 +2018,23 @@
 
   async function wishUniPatch(rid,id,text,expected) {
     const remote=uniActiveRemote(rid);
-    const find=()=>remote?remote.rows.find(x=>x.message._id===String(id)):wishUniLoadedRow(rid,String(id),true);
-    const requestedId=String(id),loaded=find();
-    if(!loaded||loaded.busy||loaded.message.role!=='assistant')
-      throw uniPause('수정할 유니챗 답변이 현재 화면에 없습니다.');
-    const actualId=String(loaded.message._id);
+    const requestedId=String(id),sequence=wishUniSyntheticSequence(rid,requestedId);
+    const injecting=stripOurContextBlock(text).found;
+    let actualId='';
+    // Reuse one synchronous DOM snapshot per check. Re-read after the server round trip.
     const assertTarget=()=>{
       if(remote)remote.assert();
-      const row=find();
-      if(!row||row.busy||row.message.role!=='assistant'||row.message._id!==actualId)
+      const rows=remote?.rows||wishUniRows(rid,Infinity,true);
+      const row=rows.find(x=>x.message._id===requestedId)||(!remote&&sequence&&rows.find(x=>x.message.sequence===sequence));
+      if(!row||row.busy||row.message.role!=='assistant'||(actualId&&row.message._id!==actualId))
         throw uniPause('유니챗 수정 대상이 바뀌어 저장을 중단했습니다.');
-      if(!stripOurContextBlock(text).found)return;
-      const frame=stableFrame((remote?.rows||wishUniRows(rid,6)).map(entry=>entry.message));
+      actualId=row.message._id;
+      if(!injecting)return;
+      const head=rows.slice(0,6).map(x=>x.message);
+      if(!remote&&head.length&&!rows[0].busy)head[0].content=wishUniText(rows[0].row);
+      const frame=stableFrame(head);
       const carrierId=String(messageIdOf(wishInjectionTarget(frame))||'');
-      if(!wishUniInjectionReady(rid,frame,null)||carrierId!==actualId)
+      if(!wishUniInjectionReady(rid,frame,null,remote?null:rows[0])||carrierId!==actualId)
         throw uniPause('유니챗에서 현재 캐리어가 바뀌어 저장을 보류했습니다.');
     };
     assertTarget();
@@ -10126,10 +10129,11 @@ function applyObserveRows(cog,speech,data,rp,cutoff,relationshipRows=[],relation
     // same lastError stops the run there without a new record.
     if(!force&&room.unified?.lastError&&!retrying&&!historyDeferred&&!isUnifiedSourceBlock(room.unified.lastError))return false;
     if(retrying&&Date.now()<retry.at){schedule(room,retry.at-Date.now(),'',{origin:'retry',scope});return false;}
-    const busy=()=>wishUniScanning||localRestoreInProgress()||aiUpdateRunning||memoryImportRunning||backgroundWorkPending(apiChatIdOf(room));
+    const busy=()=>wishUniScanning||(IS_UNI&&(wishUniSendPreparing||(!force&&(Date.now()<uniScrollUntil||uniReading()))))||localRestoreInProgress()||aiUpdateRunning||memoryImportRunning||backgroundWorkPending(apiChatIdOf(room));
     if(busy()){if(force&&!scheduled)throw Error('진행 중인 생성·AI 작업이 끝난 뒤 실행해 주세요.');schedule(room,3000,force,keep);return false;}
     const job=withRoomExclusive('ai:'+apiChatIdOf(room),async()=>{
-      if(busy()||state.currentRoom!==room)return false;
+      if(state.currentRoom!==room)return false;
+      if(busy()){schedule(room,3000,force,keep);return false;}
       let jobKind='',committed=false,moved=false;const replayEpoch=ExternalReplay.revision(apiChatIdOf(room));
       // A run the user started shows its reading before the AI request on the job bar; scheduled runs stay quiet (quietCheck).
       quietCheck=true;aiUpdateRunning=true;unifiedStage='';const shown=force?WLOG.show('확정 대화 확인 중'):null;
@@ -19888,7 +19892,7 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
         return false;
       }
       if(state.currentRoom!==room||room.pending!==p||epochs.restore!==localRestoreEpoch||
-        epochs.route!==state.routeEpoch||wishUniSendPreparing||wishUniRows(rid,1)[0]?.message._id!==id)return false;
+        epochs.route!==state.routeEpoch||wishUniSendPreparing||wishUniRows(rid,1,true)[0]?.message._id!==id)return false;
       await wishUniPatch(rid,id,clean.text,current.content);
       copyCleanTried.set(id,stamp);return true;
     }
@@ -22768,6 +22772,8 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
   let wishUniSendBypass=false;
   function wishUniSendAction(event){
     if(!IS_UNI||wishUniSendBypass)return null;
+    const buttonNode=event.type==='keydown'?null:event.target?.closest?.('button');
+    if(buttonNode&&buttonNode.type!=='submit'&&!/재생성/.test(buttonNode.getAttribute('aria-label')||buttonNode.textContent||''))return null;
     const input=[...document.querySelectorAll(wishUniInput)].find(wishUniVisible);
     const shell=input?.closest('.composer-shell');
     if(!input||!shell)return null;
@@ -22793,6 +22799,12 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
     if(!rid||!room||String(apiChatIdOf(room))!==rid||!action.button?.isConnected)return;
     wishUniSendPreparing=true;
     const stopTiming=WishPerformance.start("universSendPrepare");let sendHead=null;
+    let preparation=null;
+    const noticeTimer=setTimeout(()=>{
+      if(!wishUniSendPreparing||room!==state.currentRoom||route!==state.routeEpoch||restore!==localRestoreEpoch)return;
+      const label=action.kind==='reroll'?'답변 재생성':action.kind==='continue'?'이어쓰기':'메시지 전송';
+      preparation=WUI?.toast(label+' 준비 중…'+(room.pending?' 기억 주입을 확인하고 있어요.':''),'info',0,{preparing:true});
+    },300);
     const controller=new AbortController(),signal=controller.signal;
     const deadline=setTimeout(()=>controller.abort(),90000);
     let snapshot=null,clicked=false,locked=false;
@@ -22876,11 +22888,18 @@ async function convertTextToLoreEntries(sourceText) {return await WLOG.run("텍�
       }
       notify('전송하지 않았습니다. '+String(error?.message||error),'error',8000,{error,operation:'유니챗 메시지 전송 준비',stage:'전송 직전 확인'});
       status(String(error?.message||error),true);
-    }finally{clearTimeout(deadline);wishUniSendPreparing=false;stopTiming();}
+    }finally{
+      clearTimeout(deadline);clearTimeout(noticeTimer);wishUniSendPreparing=false;stopTiming();
+      preparation?.dismiss();
+    }
   }
   if(IS_UNI){
     const intercept=event=>{
-      if(event.defaultPrevented)return;
+      if(event.defaultPrevented||wishUniSendBypass)return;
+      if(event.type==='keydown'){
+        if(event.key!=='Enter'||event.isComposing||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey||
+           !event.target?.matches?.(wishUniInput))return;
+      }else if(!event.target?.closest?.('button')||event.target.closest('#wish-rp-root,#wish-rp-quick,#wish-rp-monitor'))return;
       const room=state.currentRoom,rid=getChatIdFromPath();
       if(!rid||!room||String(apiChatIdOf(room))!==rid)return;
       const action=wishUniSendAction(event);
@@ -23637,7 +23656,10 @@ pre.m3-block.tall{max-height:none;min-height:340px}
 
 
 .wish-toast-wrap{position:absolute;left:50%;bottom:76px;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;width:max-content;max-width:calc(100% - 24px)}
-.m3-toast{display:flex;align-items:center;gap:9px;padding:10px 16px;border-radius:18px;background:var(--m3-fg);color:var(--m3-sheet);font-size:12.5px;font-weight:500;box-shadow:0 14px 34px -14px rgba(0,0,0,.6);animation:m3-toastIn .5s var(--m3-spring) both}
+.m3-toast{pointer-events:auto;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none;display:flex;align-items:center;gap:9px;padding:10px 16px;border-radius:18px;background:var(--m3-fg);color:var(--m3-sheet);font-size:12.5px;font-weight:500;box-shadow:0 14px 34px -14px rgba(0,0,0,.6);animation:m3-toastIn .5s var(--m3-spring) both}
+.m3-toast .wish-wait{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;flex:none;animation:wish-wait-turn 1s linear infinite}
+@keyframes wish-wait-turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.m3-toast .wish-wait{animation:none}}
 .m3-toast svg.ic{width:15px;height:15px}
 .m3-toast.error{background:var(--m3-danger);color:#fff}
 .m3-toast.warn{background:var(--m3-warn);color:#fff}
@@ -26062,7 +26084,8 @@ nativeBundle(d) {
     <div data-key="shell-layout" class="m3-layout"><nav class="m3-nav" aria-label="주 메뉴"><span class="m3-navind" style="transform:translateY(${idx * 60}px)"></span>${nav()}</nav><main class="m3-main">${vPage()}</main></div>
     <footer data-key="shell-footer" class="m3-foot">${vFoot()}</footer><nav data-key="shell-bottomnav" class="m3-bottomnav" aria-label="주 메뉴">${nav()}</nav><div data-key="shell-grip" class="m3-grip" data-grip aria-hidden="true"></div></div></div>`;
   }
-  const vRegions = () => [['ov', S.open ? vOverlay() : ''], ['dl', `<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div>`], ['tw', `<div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" role="status">${ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span>${t.errorId?`<button type="button" class="m3-toast-detail" data-act="errorDetail" data-arg="${esc(t.errorId)}">${ic('doc')}<span>상세 보기</span></button>`:''}</div>`).join('')}</div>`]];
+  const vToasts=()=>`<div class="wish-toast-wrap" data-key="tw">${S.toasts.map(t => `<div class="m3-toast ${t.type} ${t.leaving ? 'm3-out' : ''}" data-key="t-${t.id}" data-toast="${t.id}" role="status" tabindex="0" title="누르거나 밀어서 닫기">${t.preparing?'<i class="wish-wait" aria-hidden="true"></i>':ic(t.type === 'ok' ? 'check' : 'alert')}<span>${esc(t.text)}</span>${t.errorId?`<button type="button" class="m3-toast-detail" data-act="errorDetail" data-arg="${esc(t.errorId)}">${ic('doc')}<span>상세 보기</span></button>`:''}</div>`).join('')}</div>`;
+  const vRegions = () => [['ov', S.open ? vOverlay() : ''], ['dl', `<div class="wish-dlg-layer" data-key="dl">${S.dialogs.map(vDialog).join('')}</div>`], ['tw', vToasts()]];
 
   /* ───────── 15. 빠른 패널 ───────── */
   function vQuick() {
@@ -26243,12 +26266,32 @@ nativeBundle(d) {
 ${open ? `<div class="wp-err-body"><div class="wp-err-row"><span>원인</span><p>${esc(x.cause)}</p></div><div class="wp-err-row is-next"><span>다음 조치</span><p>${esc(x.next)}</p></div><div class="wp-err-row"><span>처리 상태</span><p>${esc(x.outcome)}</p></div>${chips.length ? `<div class="wp-err-chips">${chips.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : ''}${errorFixButton(row, x) ? `<div class="m3-actions m3-topgap">${errorFixButton(row, x)}</div>` : ''}</div>` : ''}</details></section>`;
   }
 
+  function paintToasts(){
+    const wrap=root?.isConnected&&root.querySelector(':scope > .wish-toast-wrap');
+    if(!wrap||rootPatched!==root){paint(false);return;}
+    const h=vToasts(),tpl=document.createElement('template');
+    tpl.innerHTML=h;patchNode(wrap,tpl.content.firstElementChild);
+    regionHtml.set('tw',h);rootTouched=true;
+  }
+  function dismissToast(t){
+    if(!t||!S.toasts.includes(t))return;
+    clearTimeout(t.timer);
+    S.toasts=S.toasts.filter(x=>x!==t);
+    paintToasts();
+  }
   function toast(text, type = 'ok', ms = 0, options = {}) {
     const row=options.row||((type==='error'||type==='warn')?WLOG.notice(text,type):null);
-    const t = { id: uid('t'), text: row&&!options.brief?WLOG.short(row,options.tail):String(text || ''), errorId:row?.id||'', type: type === 'success' ? 'ok' : type }; if(row&&WLOG.once(row,t.text))return; S.toasts.push(t); if (S.toasts.length > 3) S.toasts.shift(); paint();
+    const t = { id: uid('t'), text: row&&!options.brief?WLOG.short(row,options.tail):String(text || ''), errorId:row?.id||'', type: type === 'success' ? 'ok' : type }; if(row&&WLOG.once(row,t.text))return; t.preparing=!!options.preparing;
+    S.toasts.push(t);
+    if(S.toasts.length>3){
+      const [removed]=S.toasts.splice(S.toasts.findIndex(x=>!x.preparing),1);
+      clearTimeout(removed.timer);
+    }
+    if(t.preparing){paintToasts();return {dismiss:()=>dismissToast(t)};}
+    paint();
     // 2.7.1: notify가 넘긴 표시 시간을 적용. 시간이 없는 직접 호출은 기존 2.6초/3.4초 그대로.
     const life = Number(ms) > 0 ? Number(ms) : (type === 'error' ? 3400 : 2600);
-    setTimeout(() => { t.leaving = true; paint(false); setTimeout(() => { S.toasts = S.toasts.filter(x => x !== t); paint(false); }, 300); }, life);
+    t.timer=setTimeout(()=>{t.leaving=true;paintToasts();t.timer=setTimeout(()=>dismissToast(t),300);},life);
   }
   const errText = e => (AD.errorText && AD.errorText(e)) || String(e && e.message || e || '처리 중 오류가 발생했어요.');
   async function job(label, fn) {
@@ -26388,6 +26431,31 @@ ${open ? `<div class="wp-err-body"><div class="wp-err-row"><span>원인</span><p
   const wired = new WeakSet();
   function wire(host) {
     if (wired.has(host)) return; wired.add(host); tlWire(host);
+    const closeNotice=el=>dismissToast(S.toasts.find(t=>String(t.id)===el.dataset.toast));
+    host.addEventListener('pointerdown',e=>{
+      const el=e.target.closest('.m3-toast[data-toast]');
+      if(!el||e.button!==0||!e.isPrimary||e.target.closest('button'))return;
+      const id=e.pointerId;
+      try{el.setPointerCapture(id);}catch{return;}
+      const move=ev=>{
+        if(ev.pointerId!==id)return;
+        el.style.translate=(ev.clientX-e.clientX)+'px '+(ev.clientY-e.clientY)+'px';
+      };
+      const end=ev=>{
+        if(ev.pointerId!==id)return;
+        el.removeEventListener('pointermove',move);
+        for(const name of ['pointerup','pointercancel','lostpointercapture'])el.removeEventListener(name,end);
+        el.style.removeProperty('translate');
+        if(ev.type==='pointerup'&&Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)>=32)closeNotice(el);
+      };
+      el.addEventListener('pointermove',move);
+      for(const name of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(name,end);
+    });
+    host.addEventListener('keydown',e=>{
+      if(e.target.matches?.('.m3-toast[data-toast]')&&['Enter',' ','Escape'].includes(e.key)){
+        e.preventDefault();closeNotice(e.target);
+      }
+    });
     for (const type of ['input','change','click','keydown','pointerdown','paste','drop','focusout','compositionend']) host.addEventListener(type, e => { rootTouched = true; const r = e.target?.closest?.('#wish-rp-root>[data-key]'); if (r) touchedRegions.add(r.getAttribute('data-key')); else touchedAll = true; }, true);
     host.addEventListener('scroll',positionExternalMenu,true);
     host.addEventListener('scroll',positionPackMenus,true);
@@ -26399,6 +26467,8 @@ ${open ? `<div class="wp-err-body"><div class="wp-err-row"><span>원인</span><p
     window.visualViewport?.addEventListener('scroll',positionExternalMenu);
     host.addEventListener('click', e => {
       const t = e.target;
+      const notice=t.closest('.m3-toast[data-toast]');
+      if(notice&&!t.closest('button')){e.preventDefault();closeNotice(notice);return;}
       for(const key of [...S.openSet])if(key.startsWith('pack-menu-')&&(!t.closest('.m3-pack-picker')||t.closest('.m3-pack-picker').dataset.open!==key||t.closest('[data-act]'))){S.openSet.delete(key);if(!t.closest('[data-act]'))paint();}
 
       if(S.openSet.has('external-export')&&(!t.closest('.m3-external-picker')||t.closest('[data-act="externalExport"]'))){S.openSet.delete('external-export');if(!t.closest('[data-act]'))paint();}
@@ -26690,6 +26760,7 @@ function WUITurnCount(room) {
  return {committed:stable.slice(index+1).filter(x=>messageRoleOf(x)==='user').length,countError:snapshot.error||''};
 }
 async function WUIRefreshTurnCount(room, force=false, knownHead=null) {
+ if(IS_UNI&&wishUniSendPreparing)return;
  if(!room || state.currentRoom!==room||backgroundWorkPending(apiChatIdOf(room)))return;const replayEpoch=ExternalReplay.revision(apiChatIdOf(room));
  let snapshot=WUITurnSnapshots.get(room);
  if(!snapshot){snapshot={at:0};WUITurnSnapshots.set(room,snapshot);}
