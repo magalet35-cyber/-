@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         🪽 Wish RP Manager Core for Univers
 // @namespace    local.rp.context.manager.univers
-// @version      2.0.19.29
+// @version      2.0.19.30
 // @downloadURL  https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Univers.user.js
 // @updateURL    https://raw.githubusercontent.com/magalet35-cyber/-/main/wish-rp-manager/Wish_RP_Manager_Univers.user.js
 // @description  ChatGPT 구독 로그인 · Android Termux 공통 연결 · Gemini 4 Neon · 기존 2차 재구축 · 원문 자유 압축(40% 이상 축소 목표)·원본 JSON 백업/복원 지원
@@ -61,7 +61,7 @@
   // Storage IDs, ELR contract, strict AI commit validation and rollback formats are preserved.
  let WUI=null;
 
-  const SCRIPT_VERSION = '2.0.19.29';
+  const SCRIPT_VERSION = '2.0.19.30';
   const IS_UNI = /^(?:www\.)?univers\.chat$/.test(location.hostname);
   const EDITION = 'core';
   const RUNTIME_HOST = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -1662,9 +1662,16 @@
         ascending=part.at(-1)._id===head._id;if(ascending)part.reverse();
         if(part[0]._id!==head._id)throw Error('서버의 마지막 답변과 화면이 다릅니다. 새로고침해 주세요.');
         firstPage={limit,signature:JSON.stringify(part)};
-      }else if(part.length>1){
-        const previous=recent.at(-1).rawSequence;
-        if(previous==null?ascending:part.at(-1).rawSequence===previous-1)part.reverse();
+      }else{
+        const boundary=recent.at(-1),previous=boundary.rawSequence;
+        if(part.at(-1)._id===boundary._id||
+           (part[0]._id!==boundary._id&&(previous==null?ascending:part.at(-1).rawSequence===previous-1)))part.reverse();
+        // Some cursors repeat the boundary item. Only accept an exact duplicate.
+        if(part[0]._id===boundary._id){
+          if(JSON.stringify(part[0])!==JSON.stringify(boundary))throw Error('조회 도중 대화가 변경되었습니다. 다시 시도해 주세요.');
+          part.shift();
+          if(!part.length)break;
+        }
         if(previous!=null&&part[0].rawSequence!==previous-1)break;
       }
       for(const m of part){
@@ -2162,25 +2169,34 @@
     let result=joined();if(result)return result;
     let box=initial[0].row;
     while(box&&box!==document.body&&(!/(auto|scroll|overlay)/.test(getComputedStyle(box).overflowY)||box.scrollHeight<=box.clientHeight+1))box=box.parentElement;
-    if(!box||box===document.body)throw Error('이전 대화를 불러올 스크롤 영역을 찾지 못했습니다.');
+    if(!box||box===document.body)box=document.scrollingElement;
+    if(!box||box.scrollHeight<=box.clientHeight+1)throw Error('이전 대화를 불러올 스크롤 영역을 찾지 못했습니다.');
     const stop=()=>{interrupted=true;},events=['wheel','touchstart','pointerdown','keydown'];
     events.forEach(k=>document.addEventListener(k,stop,true));
     const deadline=Date.now()+90000;
     try{
       while(!result){
         check();
-        if(interrupted||!box.isConnected)throw Error('화면 조작으로 대화 수집을 중단했습니다.');
+        if(interrupted||!box.isConnected)throw Object.assign(Error('화면 조작으로 대화 수집을 중단했습니다.'),{code:'WISH_HISTORY_STALE'});
         const before=first;
-        box.scrollTop=0;
-        for(let t=0;t<40&&first===before;t++){
-          await sleep(150);check();
-          if(interrupted||Date.now()>deadline)throw Error('대화 수집이 중단됐습니다. 맨 아래에서 다시 동기화해 주세요.');
+        // Keep adjacent virtual windows overlapping. Jumping to zero can skip
+        // hundreds of messages and leave the missing sequence outside the DOM.
+        const stalledAt=Date.now();
+        let step=Math.max(1,Math.floor(box.clientHeight*0.8)),direction=-1;
+        while(first===before&&Date.now()-stalledAt<8500){
+          const pos=box.scrollTop;
+          box.scrollTop=Math.max(0,pos+direction*step);
+          await sleep(Math.abs(box.scrollTop-pos)<1?180:70);check();
+          if(interrupted||!box.isConnected)throw Object.assign(Error('화면 조작으로 대화 수집을 중단했습니다.'),{code:'WISH_HISTORY_STALE'});
+          if(Date.now()>deadline)break;
           const rows=wishUniRows(rid);
           collect(rows);
-          if(first===before&&rows.length&&rows[0].message.sequence<first-1)
-            box.scrollTop+=Math.round(box.clientHeight*0.7);
+          if(!rows.length||rows.some(x=>x.busy))continue;
+          const next=rows[0].message.sequence<first-1?1:-1;
+          if(next!==direction)step=Math.max(1,Math.floor(step/2));
+          direction=next;
         }
-        if(first===before)throw Error('과거 대화의 빈 구간을 채우지 못했습니다. 맨 아래에서 다시 동기화해 주세요.');
+        if(first===before)throw Object.assign(Error('이전 대화 '+(first-1)+'번까지 확인하지 못했습니다. 기존 턴 기록을 유지합니다. 잠시 후 ‘대화 다시 동기화’를 눌러 주세요.'),{code:'UNI_TURN_GAP'});
         result=joined();
       }
       return result;
@@ -2199,10 +2215,25 @@
     const l=room.uniHistory;
     if(l?.rid!==rid||l.prefixChanged||l.dirtyAt||!l.baselineComplete||l.baseline?.length!==l.baseSequence)return null;
     const out=l.baseline.map((m,i)=>({_id:m.id,role:m.role,content:m.content,sequence:i+1,chatId:rid})).concat(l.tail||[]);
-    return out.every((m,i)=>m.sequence===i+1&&m.content&&m.content!=='[Wish 재구축 기준]')?out:null;
+    // A new visible tail may start after a gap left by the native app.
+    // Only the consecutive, previously verified part can anchor a join.
+    const stop=out.findIndex((m,i)=>!m?._id||m.sequence!==i+1||!m.content?.trim()||m.content==='[Wish 재구축 기준]');
+    return stop<0?out:stop>=2?out.slice(0,stop):null;
   }
 
-  async function uniSyncTurns(room,manual=false){
+  function uniJoinRecent(old,recent){
+    if(!old||!recent?.length)return null;
+    const start=recent[0].sequence-1,overlap=Math.min(old.length-start,recent.length);
+    if(start<0||overlap<2)return null;
+    for(let i=0;i<overlap;i++){
+      const a=old[start+i],b=recent[i];
+      if(a._id!==b._id||a.role!==b.role||a.sequence!==b.sequence||
+         wishUniComparable(a.content)!==wishUniComparable(b.content))return null;
+    }
+    return old.slice(0,start).concat(recent);
+  }
+
+  async function uniSyncTurns(room,manual=false,allowJoin=!manual){
     const st=uniSyncState(room);
     if(st.flight)return st.flight;
     const rid=String(apiChatIdOf(room)),href=location.href,epoch=localRestoreEpoch,route=state.routeEpoch;
@@ -2219,13 +2250,14 @@
     try{local=wishUniLedgerMessages(room,initial);}catch{}
     if(local?.some(m=>m.content==='[Wish 재구축 기준]'))local=null;
     if(!manual&&local&&st.checked&&!st.ahead){st.status='최근 대화 대조 · '+local.length+'개';return local;}
-    if(!manual&&st.retry>Date.now()&&st.key===head._id)throw Error(st.status);
+    if(!manual&&st.retry>Date.now()&&st.key===head._id)
+      throw Object.assign(Error(st.status),{code:'WISH_HISTORY_STALE'});
     if(wishUniScanning)throw Error('대화 읽기가 진행 중입니다.');
     const operation=async()=>{
       wishUniScanning=true;st.status='서버 대화 확인 중';st.key=head._id;
       let out,source='server',offset=head.rawSequence-head.sequence;
       try{
-        const old=manual?null:uniTrustedPrefix(room,rid);
+        const old=allowJoin?uniTrustedPrefix(room,rid):null;
         let page;
         try{page=await wishUniServerHistory(rid,initial,check,true);}
         catch(e){
@@ -2238,11 +2270,18 @@
             U3.displayServer(room,stableFrame([...page.out].reverse()));
           throw Error('앱에서 진행한 대화가 더 있습니다. 화면을 새로고침하면 정리와 주입을 이어갈 수 있습니다.');
         }
-        if(page?.complete&&page.out.length===head.sequence)out=page.out;
+        if(page?.complete){
+          out=page.out;offset=page.offset;
+        }else if(allowJoin&&page&&(!local||manual)&&(out=uniJoinRecent(old,page.out))){
+          source='joined';
+        }
         else{
           source='screen';
           const progress=(n,total)=>{st.status='이전 대화 확인 중 · '+n+' / '+total;};
           if(!local||manual){
+            if(!manual&&st.gapKey===head._id&&st.gaps>=2){
+              throw Object.assign(Error(st.gapMessage),{code:'WISH_HISTORY_STALE'});
+            }
             if(initial.length<head.sequence)notify('누락된 과거 대화를 불러옵니다. 화면을 조작하면 수집이 중단됩니다.','info',4500);
             out=await uniCollectWindow(rid,initial,check,old,progress);
           }else out=local;
@@ -2250,9 +2289,9 @@
         check();
         const live=wishUniRows(rid),now=live[0]?.message;
         if(!now||now._id!==head._id||now.content!==head.content||now.rawSequence!==head.rawSequence||
-          !wishUniCurrentHead(rid,now)||wishUniGenerating(rid)||out.length!==head.sequence||
+          !wishUniCurrentHead(rid,now)||wishUniGenerating(rid)||out.length!==head.rawSequence-offset||
           out.some((m,i)=>!m._id||m.sequence!==i+1||!m.content?.trim())||new Set(out.map(m=>m._id)).size!==out.length||
-          live.some(({message:m})=>out[m.sequence-1]?._id!==m._id))throw Error('전체 대화 순서가 달라졌습니다. 새로고침 후 다시 확인해 주세요.');
+          live.some(({message:m})=>out[m.rawSequence-offset-1]?._id!==m._id))throw Error('전체 대화 순서가 달라졌습니다. 새로고침 후 다시 확인해 주세요.');
         if(out!==local){
           // Preserve previous TXT anchors only if the source has an exact visible match.
           const baseline=room.uniHistory?.baseline;
@@ -2263,7 +2302,7 @@
           });
           wishUniSaveFullBaseline(room,rid,out,source);
           for(const {message:m} of live){
-            const b=room.uniHistory.baseline[m.sequence-1];
+            const b=room.uniHistory.baseline[m.rawSequence-offset-1];
             if(b&&wishUniComparable(m.content)!==wishUniComparable(b.content))b.rendered=wishUniComparable(m.content);
           }
           room.uniSequenceOffset=offset;wishUniFileCache=null;
@@ -2271,9 +2310,27 @@
           await saveRoom(room);check();
         }
         st.ahead=false;st.checked=true;st.retry=0;st.time=Date.now();
-        st.status=(source==='server'?'서버 대조':'화면·기록 대조')+' · '+out.length+'개';
+        st.gapKey='';st.gaps=0;st.error='';
+        st.status=(source==='server'?'서버 대조':source==='joined'?'서버·저장 기록 대조':'화면·기록 대조')+' · '+out.length+'개';
         return out;
-      }catch(e){st.retry=Date.now()+30000;st.status=String(e.message);throw e;}
+      }catch(e){
+        st.status=String(e.message);
+        if(e.code==='UNI_TURN_GAP'){
+          st.gaps=st.gapKey===head._id?st.gaps+1:1;st.gapKey=head._id;st.gapMessage=st.status;
+          st.checked=false;
+          if(!manual&&st.gaps===1){
+            st.error='';
+            st.status='과거 대화 확인 대기 · 30초 후 자동 재시도';
+            if(typeof WUIRefreshTurnCount==='function')setTimeout(()=>{
+              if(state.currentRoom===room&&state.routeEpoch===route&&st.key===head._id&&
+                st.gaps===1&&!st.flight&&!document.hidden&&!uniReading())void WUIRefreshTurnCount(room,true);
+            },30100);
+            e.code='WISH_HISTORY_STALE';
+          }
+        }
+        st.retry=Date.now()+(st.gapKey===head._id&&st.gaps>=2?180000:30000);
+        throw e;
+      }
       finally{wishUniScanning=false;}
     };
     st.flight=operation();
@@ -26838,7 +26895,7 @@ function WUITurnCount(room) {
  return {committed:stable.slice(index+1).filter(x=>messageRoleOf(x)==='user').length,countError:snapshot.error||''};
 }
 async function WUIRefreshTurnCount(room, force=false, knownHead=null) {
- if(IS_UNI&&wishUniSendPreparing)return;
+ if(IS_UNI&&(wishUniSendPreparing||document.hidden||uniReading()))return;
  if(!room || state.currentRoom!==room||backgroundWorkPending(apiChatIdOf(room)))return;const replayEpoch=ExternalReplay.revision(apiChatIdOf(room));
  let snapshot=WUITurnSnapshots.get(room);
  if(!snapshot){snapshot={at:0};WUITurnSnapshots.set(room,snapshot);}
@@ -27351,7 +27408,7 @@ Object.assign(WUI_ADAPTER.act,{
  heldQueueMore:id=>{const d=WUI.ui.dlg(id);if(d&&!d.busy){d.draft.limit+=30;WUI.paint();}},
  uniSyncNow:async()=>{
    const room=state.currentRoom;if(!room||!IS_UNI)return;
-   try{await uniSyncTurns(room,true);}catch(e){uniSyncState(room).error=e.message;WUI.paint();throw e;}
+   try{await uniSyncTurns(room,true,true);}catch(e){uniSyncState(room).error=e.message;WUI.paint();throw e;}
    if(room!==state.currentRoom)return;
    WUITurnSnapshots.delete(room);await WUIRefreshTurnCount(room,true);WUI.paint();
  },
